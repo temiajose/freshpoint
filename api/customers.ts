@@ -4,7 +4,7 @@ import {
   AuthError, ForbiddenError, InputError, adminFetch, assertAuthConfigured, clearLoginAttempts,
   consumeLoginAttempt, dbFetch, isValidPushEndpoint, listAuditLogs, loginIdentityKey, loginIpKey,
   pushSubscriptionsFromMetadata, readJson, readUploadedImage, recordAudit, requireAdmin, requireStaff,
-  requireUser, roleFromUser, signInWithPassword, vapidPublicKeyForClient, send,
+  requireUser, roleFromUser, signInWithPassword, vapidPublicKeyForClient, send, clientEventContext,
   type AuthUser, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 import { r2Config, r2Url } from '../server/r2.js'
@@ -54,6 +54,8 @@ const CLIENT_EVENTS = new Set([
   'notification.prompt_dismiss',
   'profile.update',
   'support.contact',
+  'tab.open',
+  'cart.remove',
 ])
 
 function cleanEventDetails(input: unknown): Record<string, unknown> {
@@ -258,7 +260,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const targetType = String(body.targetType ?? 'activity').trim().slice(0, 40) || 'activity'
       const targetId = String(body.targetId ?? '').trim().slice(0, 200)
       if (!CLIENT_EVENTS.has(action)) throw new InputError('That activity event is not supported.')
-      await recordAudit(user, action, targetType, targetId, cleanEventDetails(body.details))
+      await recordAudit(user, action, targetType, targetId, {
+        ...cleanEventDetails(body.details),
+        ...clientEventContext(req.headers),
+      })
       return send(res, 200, { ok: true })
     }
 

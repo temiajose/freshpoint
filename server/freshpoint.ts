@@ -194,6 +194,39 @@ export async function recordAudit(
   if (!response.ok) console.warn('Audit log write failed:', response.status)
 }
 
+export function clientEventContext(headers: Record<string, string | string[] | undefined>): Record<string, string> {
+  const read = (name: string) => {
+    const value = headers[name]
+    const raw = Array.isArray(value) ? value[0] : value
+    return typeof raw === 'string' ? raw.trim() : ''
+  }
+  const context: Record<string, string> = {}
+  const country = (read('x-vercel-ip-country') || read('cf-ipcountry')).toUpperCase()
+  if (/^[A-Z]{2}$/.test(country)) context.country = country
+  const region = read('x-vercel-ip-country-region').slice(0, 80)
+  if (region) context.region = region
+  const rawCity = read('x-vercel-ip-city')
+  if (rawCity) {
+    let city = rawCity
+    try { city = decodeURIComponent(rawCity) } catch { /* keep raw header value */ }
+    context.city = city.slice(0, 80)
+  }
+  const agent = read('user-agent').toLowerCase()
+  if (agent) {
+    context.device = /ipad|tablet|kindle|silk/.test(agent)
+      ? 'Tablet'
+      : /iphone|android|mobile|windows phone/.test(agent)
+        ? 'Mobile'
+        : 'Desktop'
+    context.browser = /edg(?:e|ios)?\//.test(agent) ? 'Edge'
+      : /firefox\//.test(agent) ? 'Firefox'
+        : /chrome\//.test(agent) ? 'Chrome'
+          : /safari\//.test(agent) ? 'Safari'
+            : 'Other'
+  }
+  return context
+}
+
 export type LoginRateCheck = {
   allowed: boolean
   retryAfter: number

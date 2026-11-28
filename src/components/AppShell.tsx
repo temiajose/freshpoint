@@ -10,7 +10,7 @@ import { TabIcon } from './TabIcon'
 
 export function AppShell() {
   const { signOut } = useAuth()
-  const { cartCount, orders, unreadNotificationCount } = useData()
+  const { cartCount, orders, unreadNotificationCount, trackEvent } = useData()
   const { settings } = useSiteSettings()
   const copy = settings.interface.app.shell
   const navigate = useNavigate()
@@ -30,6 +30,10 @@ export function AppShell() {
     return location.pathname === to || location.pathname.startsWith(`${to}/`)
   }
 
+  function openTab(key: string) {
+    trackEvent({ action: 'tab.open', targetType: 'tab', targetId: key })
+  }
+
   async function handleSignOut() {
     await signOut()
     navigate('/')
@@ -41,7 +45,7 @@ export function AppShell() {
         <div className="app-sidebar__brand"><Logo light label={settings.brand.appName} /></div>
         <nav className="app-sidebar__nav" aria-label={copy.navigation}>
           {navItems.map(({ to, label, key }) => (
-            <NavLink key={to} to={to} className={`app-nav-link${isActive(key, to) ? ' app-nav-link--active' : ''}`}>
+            <NavLink key={to} to={to} className={`app-nav-link${isActive(key, to) ? ' app-nav-link--active' : ''}`} onClick={() => openTab(key)}>
               <TabIcon name={key as 'home' | 'cart' | 'orders' | 'profile'} />
               <span>{label}</span>
               {key === 'cart' && cartCount > 0 ? <em>{cartCount}</em> : null}
@@ -81,7 +85,7 @@ export function AppShell() {
 
         <nav className="app-tabbar" aria-label={copy.navigation}>
           {navItems.map(({ to, label, key }) => (
-            <NavLink key={to} to={to} className={`app-tab${isActive(key, to) ? ' app-tab--active' : ''}`}>
+            <NavLink key={to} to={to} className={`app-tab${isActive(key, to) ? ' app-tab--active' : ''}`} onClick={() => openTab(key)}>
               <TabIcon name={key as 'home' | 'cart' | 'orders' | 'profile'} />
               <span>
                 {label}

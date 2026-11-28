@@ -25,6 +25,8 @@ const actionLabels: Record<string, string> = {
   'notification.prompt_dismiss': 'Notification prompt dismissed',
   'profile.update': 'Profile updated',
   'support.contact': 'Support contacted',
+  'tab.open': 'Tab opened',
+  'cart.remove': 'Removed from basket',
   'product.save': 'Product saved',
   'product.delete': 'Product deleted',
   'order.status_change': 'Order status changed',
@@ -36,6 +38,10 @@ const actionLabels: Record<string, string> = {
 
 function dayKey(value: string) {
   return value.slice(0, 10)
+}
+
+function todayKey() {
+  return new Date().toISOString().slice(0, 10)
 }
 
 function lastDayKeys(count: number) {
@@ -68,11 +74,117 @@ function shortDate(value: string) {
   return dayKey(value) || '—'
 }
 
+function weekKey(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const monday = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() || 7) - 1))
+  return monday.toISOString().slice(0, 10)
+}
+
+function lastWeekKeys(count: number) {
+  const now = new Date()
+  const monday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() || 7) - 1))
+  const weeks: string[] = []
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const date = new Date(monday)
+    date.setUTCDate(date.getUTCDate() - offset * 7)
+    weeks.push(date.toISOString().slice(0, 10))
+  }
+  return weeks
+}
+
+function hourKey(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? -1 : date.getUTCHours()
+}
+
+function detailText(value: unknown) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 export function AdminDashboardPage() {
   const { orders, products, customers, events } = useData()
 
   const activity = [...events].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const shopper = activity.filter((event) => event.actorRole === 'customer')
+
+  const today = todayKey()
+  const last7 = new Set(lastDayKeys(7))
+  const last30 = new Set(lastDayKeys(30))
+  const opens = activity.filter((event) => event.action === 'session.open' || event.action === 'session.login')
+  const openIds = new Set(opens.map((event) => event.id))
+  const inDays = (rows: ActivityEvent[], keys: Set<string>) => rows.filter((event) => keys.has(dayKey(event.createdAt)))
+  const openActors = new Map<string, number>()
+  for (const event of opens) {
+    const key = actorKey(event)
+    openActors.set(key, (openActors.get(key) ?? 0) + 1)
+  }
+  const returningCount = [...openActors.values()].filter((count) => count > 1).length
+
+  const usageRows = [
+    { label: 'People using today', value: String(uniqueActors(inDays(shopper, new Set([today])))), detail: 'Distinct customer accounts' },
+    { label: 'People using (7 days)', value: String(uniqueActors(inDays(shopper, last7))), detail: 'Distinct customer accounts' },
+    { label: 'People using (30 days)', value: String(uniqueActors(inDays(shopper, last30))), detail: 'Distinct customer accounts' },
+    { label: 'App opens today', value: String(inDays(opens, new Set([today])).length), detail: 'Sign-ins and returning sessions' },
+    { label: 'App opens (7 days)', value: String(inDays(opens, last7).length), detail: 'Sign-ins and returning sessions' },
+    { label: 'App opens (30 days)', value: String(inDays(opens, last30).length), detail: 'Sign-ins and returning sessions' },
+    { label: 'Returning accounts', value: String(returningCount), detail: 'Opened the app more than once' },
+  ]
+
+  const dailyUsage = lastDayKeys(14).reverse().map((date) => {
+    const rows = shopper.filter((event) => dayKey(event.createdAt) === date)
+    return { date, people: uniqueActors(rows), opens: rows.filter((event) => openIds.has(event.id)).length, events: rows.length }
+  })
+  const weeklyUsage = lastWeekKeys(8).reverse().map((date) => {
+    const rows = shopper.filter((event) => weekKey(event.createdAt) === date)
+    return { week: date, people: uniqueActors(rows), opens: rows.filter((event) => openIds.has(event.id)).length, events: rows.length }
+  })
+  const hourlyUsage = Array.from({ length: 24 }, (_, hour) => {
+    const rows = shopper.filter((event) => hourKey(event.createdAt) === hour)
+    return { hour, people: uniqueActors(rows), events: rows.length }
+  }).filter((row) => row.events > 0)
+
+  const locationGroups = new Map<string, { country: string; city: string; people: Set<string>; events: number; last: string }>()
+  const deviceGroups = new Map<string, { device: string; browser: string; people: Set<string>; events: number }>()
+  for (const event of shopper) {
+    const country = detailText(event.details.country)
+    const city = detailText(event.details.city)
+    const locationKey = `${country}|${city}`
+    const location = locationGroups.get(locationKey) ?? { country, city, people: new Set<string>(), events: 0, last: event.createdAt }
+    location.people.add(actorKey(event))
+    location.events += 1
+    if (event.createdAt > location.last) location.last = event.createdAt
+    locationGroups.set(locationKey, location)
+
+    const device = detailText(event.details.device) || 'Unknown'
+    const browser = detailText(event.details.browser) || 'Unknown'
+    const deviceKey = `${device}|${browser}`
+    const deviceRow = deviceGroups.get(deviceKey) ?? { device, browser, people: new Set<string>(), events: 0 }
+    deviceRow.people.add(actorKey(event))
+    deviceRow.events += 1
+    deviceGroups.set(deviceKey, deviceRow)
+  }
+  const locations = [...locationGroups.values()]
+    .map((row) => ({ country: row.country || 'Unknown', city: row.city || '—', people: row.people.size, events: row.events, last: row.last }))
+    .sort((a, b) => b.events - a.events).slice(0, 12)
+  const devices = [...deviceGroups.values()]
+    .map((row) => ({ device: row.device, browser: row.browser, people: row.people.size, events: row.events }))
+    .sort((a, b) => b.events - a.events).slice(0, 10)
+
+  const tabGroups = new Map<string, { people: Set<string>; opens: number }>()
+  for (const event of activity.filter((item) => item.action === 'tab.open')) {
+    const tab = event.targetId || 'unknown'
+    const row = tabGroups.get(tab) ?? { people: new Set<string>(), opens: 0 }
+    row.people.add(actorKey(event))
+    row.opens += 1
+    tabGroups.set(tab, row)
+  }
+  const tabUsage = [...tabGroups.entries()]
+    .map(([tab, row]) => ({ tab, people: row.people.size, opens: row.opens }))
+    .sort((a, b) => b.opens - a.opens)
+
   const days = lastDayKeys(7)
   const recentActivity = shopper.filter((event) => days.includes(dayKey(event.createdAt)))
   const rowsFor = (actions: string[], rows = shopper) => rows.filter((event) => actions.includes(event.action))
@@ -250,7 +362,7 @@ export function AdminDashboardPage() {
         <div>
           <p className="eyebrow">Overview</p>
           <h1>Business overview</h1>
-          <p>Sales, customer behaviour, order flow and inventory health across FreshPoint.</p>
+          <p>Sales, app usage, customer behaviour, order flow and inventory health across FreshPoint.</p>
         </div>
         <Link to="/admin/orders" className="btn btn--primary btn--small">Manage orders</Link>
       </header>
@@ -353,6 +465,126 @@ export function AdminDashboardPage() {
           </table>
         </div>
       </section>
+
+      <section className="admin-panel analytics-panel">
+        <div className="admin-panel__head"><h2>App usage</h2><span className="admin-muted">Customer accounts · UTC</span></div>
+        <div className="analytics-scroll">
+          <table className="analytics-table">
+            <thead><tr><th>Signal</th><th>Value</th><th>Detail</th></tr></thead>
+            <tbody>
+              {usageRows.map((row) => (
+                <tr key={row.label}><th scope="row">{row.label}</th><td><strong>{row.value}</strong></td><td>{row.detail}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div className="admin-columns">
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Daily usage</h2><span className="admin-muted">Last 14 days</span></div>
+          <div className="analytics-scroll">
+            <table className="analytics-table">
+              <thead><tr><th>Date</th><th>People</th><th>Opens</th><th>Events</th></tr></thead>
+              <tbody>
+                {dailyUsage.map((row) => (
+                  <tr key={row.date}><th scope="row">{row.date}</th><td>{row.people}</td><td>{row.opens}</td><td><strong>{row.events}</strong></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Weekly usage</h2><span className="admin-muted">Last 8 weeks, starting Monday</span></div>
+          <div className="analytics-scroll">
+            <table className="analytics-table">
+              <thead><tr><th>Week</th><th>People</th><th>Opens</th><th>Events</th></tr></thead>
+              <tbody>
+                {weeklyUsage.map((row) => (
+                  <tr key={row.week}><th scope="row">{row.week}</th><td>{row.people}</td><td>{row.opens}</td><td><strong>{row.events}</strong></td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div className="admin-columns">
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Usage by hour</h2><span className="admin-muted">Hour of day · UTC</span></div>
+          {hourlyUsage.length ? (
+            <>
+              <div className="analytics-scroll">
+                <table className="analytics-table">
+                  <thead><tr><th>Hour</th><th>People</th><th>Events</th></tr></thead>
+                  <tbody>
+                    {hourlyUsage.map((row) => (
+                      <tr key={row.hour}><th scope="row">{String(row.hour).padStart(2, '0')}:00</th><td>{row.people}</td><td><strong>{row.events}</strong></td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="admin-muted analytics-footnote">Hours with no activity are hidden.</p>
+            </>
+          ) : <p className="admin-muted">Hourly activity will appear here once people use the app.</p>}
+        </section>
+
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Where customers access from</h2><span className="admin-muted">Country and city · derived on the server</span></div>
+          {locations.length ? (
+            <div className="analytics-scroll">
+              <table className="analytics-table">
+                <thead><tr><th>Location</th><th>People</th><th>Events</th><th>Last seen</th></tr></thead>
+                <tbody>
+                  {locations.map((row) => (
+                    <tr key={`${row.country}:${row.city}`}>
+                      <th scope="row">{row.country}{row.city !== '—' ? ` · ${row.city}` : ''}</th>
+                      <td>{row.people}</td><td><strong>{row.events}</strong></td><td>{shortDate(row.last)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="admin-muted">Location data appears as customers use the app.</p>}
+        </section>
+      </div>
+
+      <div className="admin-columns">
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Devices & browsers</h2><span className="admin-muted">Derived from request headers</span></div>
+          {devices.length ? (
+            <div className="analytics-scroll">
+              <table className="analytics-table">
+                <thead><tr><th>Device</th><th>Browser</th><th>People</th><th>Events</th></tr></thead>
+                <tbody>
+                  {devices.map((row) => (
+                    <tr key={`${row.device}:${row.browser}`}>
+                      <th scope="row">{row.device}</th><td>{row.browser}</td><td>{row.people}</td><td><strong>{row.events}</strong></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="admin-muted">Device and browser activity will appear here.</p>}
+        </section>
+
+        <section className="admin-panel analytics-panel">
+          <div className="admin-panel__head"><h2>Tab usage</h2><span className="admin-muted">Which areas people open</span></div>
+          {tabUsage.length ? (
+            <div className="analytics-scroll">
+              <table className="analytics-table">
+                <thead><tr><th>Tab</th><th>People</th><th>Opens</th></tr></thead>
+                <tbody>
+                  {tabUsage.map((row) => (
+                    <tr key={row.tab}><th scope="row">{row.tab}</th><td>{row.people}</td><td><strong>{row.opens}</strong></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p className="admin-muted">Tab activity will appear here.</p>}
+        </section>
+      </div>
 
       <div className="admin-columns">
         <section className="admin-panel analytics-panel">
