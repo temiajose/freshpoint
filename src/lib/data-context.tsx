@@ -9,7 +9,7 @@ import type { ActivityEvent, AppNotification, CartLine, Customer, Order, OrderSt
 const LEGACY_STORAGE_KEY = 'freshpoint-data-v1'
 const CART_STORAGE_KEY = 'freshpoint-cart-v1'
 const NOTIFICATION_READS_KEY = 'freshpoint-notification-reads-v1'
-const CART_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const CART_TTL_MS = 14 * 24 * 60 * 60 * 1000
 const NOTIFICATION_POLL_MS = 15 * 1000
 const ACTIVITY_POLL_MS = 60 * 1000
 const PENDING_LOGIN_KEY = 'freshpoint:pending-login'
