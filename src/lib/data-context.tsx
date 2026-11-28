@@ -318,11 +318,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!response.ok) await fail(response, 'We could not place your order. Please try again.')
     const payload = await response.json() as { order: Order }
     const order = payload.order
-    setData((current) => ({
-      ...current,
-      orders: [order, ...current.orders.filter((item) => item.id !== order.id)],
-      cart: [],
-    }))
+    void invalidateCachedApi('/api/products')
+    setData((current) => {
+      const products = current.products.map((product) => {
+        const line = lines.find((item) => item.productId === product.id)
+        return line ? { ...product, stock: Math.max(0, product.stock - line.quantity) } : product
+      })
+      return {
+        ...current,
+        products,
+        orders: [order, ...current.orders.filter((item) => item.id !== order.id)],
+        cart: [],
+      }
+    })
     return order
   }
 
@@ -333,10 +341,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ orderId, status }),
     })
     if (!response.ok) await fail(response, 'We could not update this order. Please try again.')
-    setData((current) => ({
-      ...current,
-      orders: current.orders.map((order) => order.id === orderId ? { ...order, status } : order),
-    }))
+    const payload = await response.json() as { restocked?: boolean; reDeducted?: boolean }
+    const stockDirection = payload.restocked ? 1 : payload.reDeducted ? -1 : 0
+    if (stockDirection) void invalidateCachedApi('/api/products')
+    setData((current) => {
+      const order = current.orders.find((item) => item.id === orderId)
+      const products = stockDirection && order
+        ? current.products.map((product) => {
+          const quantity = order.items
+            .filter((item) => item.productId === product.id)
+            .reduce((sum, item) => sum + item.quantity, 0)
+          return quantity
+            ? { ...product, stock: Math.max(0, product.stock + stockDirection * quantity) }
+            : product
+        })
+        : current.products
+      return {
+        ...current,
+        products,
+        orders: current.orders.map((item) => item.id === orderId ? { ...item, status } : item),
+      }
+    })
   }
 
   async function setCustomerRole(customerId: string, role: Extract<Role, 'manager' | 'customer'>) {

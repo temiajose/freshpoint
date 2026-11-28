@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import {
-  AuthError, ForbiddenError, InputError, dbFetch, readJson, recordAudit, requireStaff, requireUser,
-  roleFromUser, send, sendPush, type ApiRequest, type ApiResponse, type AuthUser,
+  AuthError, ForbiddenError, InputError, dbFetch, deductStock, readJson, recordAudit, requireStaff, requireUser,
+  restoreStock, roleFromUser, send, sendPush, type ApiRequest, type ApiResponse, type AuthUser,
 } from '../server/freshpoint.js'
 
 type OrderRow = {
@@ -89,6 +89,33 @@ function mapOrder(row: OrderRow, items: ItemRow[] = []) {
   }
 }
 
+async function hasAuditAction(action: string, targetId: string, since?: string) {
+  const filter = since ? `&created_at=gt.${encodeURIComponent(since)}` : ''
+  const response = await dbFetch(
+    `/audit_logs?select=id&action=eq.${encodeURIComponent(action)}&target_id=eq.${encodeURIComponent(targetId)}${filter}&limit=1`,
+  )
+  if (!response.ok) throw new Error('Audit lookup failed')
+  return (await response.json() as unknown[]).length > 0
+}
+
+async function latestAuditTime(action: string, targetId: string) {
+  const response = await dbFetch(
+    `/audit_logs?select=created_at&action=eq.${encodeURIComponent(action)}&target_id=eq.${encodeURIComponent(targetId)}&order=created_at.desc&limit=1`,
+  )
+  if (!response.ok) throw new Error('Audit lookup failed')
+  const rows = await response.json() as Array<{ created_at: string }>
+  return rows[0]?.created_at ?? ''
+}
+
+async function loadOrderStockItems(orderId: string) {
+  const response = await dbFetch(`/order_items?select=product_id,quantity&order_id=eq.${encodeURIComponent(orderId)}`)
+  if (!response.ok) throw new Error('Order item lookup failed')
+  const rows = await response.json() as Array<{ product_id: string | null; quantity: number }>
+  return rows.flatMap((item) => item.product_id
+    ? [{ productId: item.product_id, quantity: Number(item.quantity) }]
+    : [])
+}
+
 async function loadOrders(user: AuthUser) {
   const role = roleFromUser(user)
   const filter = role === 'admin' || role === 'manager' ? '' : `&user_id=eq.${encodeURIComponent(user.id)}`
@@ -174,6 +201,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       })
       if (items.length !== requested.length) throw new InputError('Some products are no longer available. Review your basket and try again.')
 
+      await deductStock(items.map((item) => ({ productId: item.product_id, quantity: item.quantity })))
+
       const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
       const order = {
         id: `FP-${Date.now()}-${randomInt(10, 99)}`,
@@ -199,8 +228,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       })
       if (!itemResponse.ok) {
         await dbFetch(`/orders?id=eq.${encodeURIComponent(order.id)}`, { method: 'DELETE' }).catch(() => undefined)
+        await restoreStock(items.map((item) => ({ productId: item.product_id, quantity: item.quantity })))
+          .catch((error) => console.error('Stock rollback failed:', error))
         throw new Error('Order item creation failed')
       }
+      await recordAudit(user, 'stock.deducted', 'order', order.id, {
+        userId: user.id,
+        items: items.map((item) => ({ productId: item.product_id, quantity: item.quantity })),
+      })
       await recordAudit(user, 'order.created', 'order', order.id, { userId: user.id, status: 'Pending' })
       await sendPush(
         'Order placed',
@@ -237,6 +272,21 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (!existingRows.length) throw new InputError('That order could not be found.')
       const previous = existingRows[0]
 
+      let reDeducted = false
+      if (status !== 'Cancelled' && previous.status === 'Cancelled') {
+        const restoredAt = await latestAuditTime('stock.restored', orderId)
+        if (restoredAt && !await hasAuditAction('stock.deducted', orderId, restoredAt)) {
+          const items = await loadOrderStockItems(orderId)
+          await deductStock(items)
+          await recordAudit(actor, 'stock.deducted', 'order', orderId, {
+            userId: previous.user_id,
+            items,
+            reason: 'reopened',
+          })
+          reDeducted = true
+        }
+      }
+
       const response = await dbFetch(`/orders?id=eq.${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -245,6 +295,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (!response.ok) throw new Error('Order update failed')
       const rows = await response.json() as OrderRow[]
       if (!rows.length) throw new InputError('That order could not be found.')
+      let restocked = false
+      const restoredAt = await latestAuditTime('stock.restored', orderId)
+      if (status === 'Cancelled' && await hasAuditAction('stock.deducted', orderId, restoredAt)) {
+        const restock = await loadOrderStockItems(orderId)
+        if (restock.length) {
+          await restoreStock(restock)
+          await recordAudit(actor, 'stock.restored', 'order', orderId, {
+            userId: previous.user_id,
+            items: restock,
+          })
+          restocked = true
+        }
+      }
       await recordAudit(actor, 'order.status_change', 'order', orderId, {
         userId: previous.user_id,
         from: previous.status,
@@ -256,7 +319,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         '/app/orders',
         { userIds: [previous.user_id] },
       ).catch((error) => console.error('Status push failed:', error))
-      return send(res, 200, { order: mapOrder(rows[0]) })
+      return send(res, 200, { order: mapOrder(rows[0]), restocked, reDeducted })
     }
 
     return send(res, 405, { error: 'Method not allowed' })

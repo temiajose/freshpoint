@@ -130,6 +130,8 @@
   .customer-sheet, .editor-sheet, .order-sheet, .confirm-sheet, .profile-sheet, .notification-sheet, .push-prompt { padding: 22px 22px calc(22px + var(--safe-bottom)); border-radius: 20px; }
   .push-prompt__actions { grid-template-columns: 1fr 1fr; }
   .order-summary, .catalogue-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .inventory-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-toolbar { grid-template-columns: minmax(0, 1fr); }
   .order-summary__card > :last-child, .catalogue-summary__card > :last-child { grid-column: auto; }
   .status-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .order-queue__row { padding: 8px 10px; }

@@ -11,7 +11,11 @@ import type { Product } from '../../lib/types'
 const tones: Product['tone'][] = ['green', 'orange', 'amber', 'brown', 'red', 'teal']
 
 const emptyProduct: Product = {
-  id: '', name: '', category: 'Vegetables', price: 0, unit: 'per kg', emoji: '', tone: 'green', stock: 0, image: '', active: true,
+  id: '', name: '', category: 'Vegetables', price: 0, unit: 'per kg', emoji: '', tone: 'green', stock: 0, reorderLevel: 10, image: '', active: true,
+}
+
+function restockLevel(product: Product) {
+  return product.reorderLevel ?? 10
 }
 
 export function AdminProductsPage() {
@@ -27,7 +31,7 @@ export function AdminProductsPage() {
 
   const categoryOptions = Array.from(new Set([...defaultCategories, ...products.map((product) => product.category)]))
   const activeCount = products.filter((product) => product.active !== false).length
-  const lowStockCount = products.filter((product) => product.stock <= 10).length
+  const lowStockCount = products.filter((product) => product.stock <= restockLevel(product)).length
 
   function showCreate() {
     setForm(emptyProduct)
@@ -55,6 +59,7 @@ export function AdminProductsPage() {
     if (form.name.trim().length < 2) { setError('Enter a product name.'); return }
     if (form.price <= 0) { setError('Enter a price greater than zero.'); return }
     if (form.stock < 0) { setError('Stock cannot be negative.'); return }
+    if (restockLevel(form) < 0) { setError('Restock baseline cannot be negative.'); return }
 
     setBusy(true)
     try {
@@ -124,7 +129,7 @@ export function AdminProductsPage() {
                   </span>
                   <span className="product-row__meta">
                     <strong>{formatMoney(product.price)}</strong>
-                    <span className={`stock-pill${product.stock <= 10 ? ' stock-pill--low' : ' stock-pill--ok'}`}>{product.stock} left</span>
+                    <span className={`stock-pill${product.stock <= restockLevel(product) ? ' stock-pill--low' : ' stock-pill--ok'}`}>{product.stock} left</span>
                   </span>
                 </button>
                 <div className="product-row__actions">
@@ -169,6 +174,10 @@ export function AdminProductsPage() {
                 </div>
                 <div className="field"><label htmlFor="productStock">Stock</label>
                   <input id="productStock" type="number" min="0" value={form.stock} onChange={(event) => setForm({ ...form, stock: Number(event.target.value) })} inputMode="numeric" />
+                </div>
+                <div className="field"><label htmlFor="productReorderLevel">Restock baseline</label>
+                  <input id="productReorderLevel" type="number" min="0" value={restockLevel(form)} onChange={(event) => setForm({ ...form, reorderLevel: Number(event.target.value) })} inputMode="numeric" />
+                  <p className="section-hint">Alerts start when stock reaches this level.</p>
                 </div>
                 <ImageUploadField
                   label="Product image"

@@ -11,6 +11,7 @@ const navItems = [
   { to: '/admin', label: 'Overview', end: true },
   { to: '/admin/orders', label: 'Orders', end: false },
   { to: '/admin/products', label: 'Products', end: false },
+  { to: '/admin/inventory', label: 'Inventory', end: false },
   { to: '/admin/website', label: 'Website', end: false },
   { to: '/admin/customers', label: 'Customers', end: false },
   { to: '/admin/audit', label: 'Audit', end: false },
@@ -20,8 +21,9 @@ const tabItems = [
   navItems[0],
   navItems[1],
   navItems[2],
-  navItems[4],
+  navItems[3],
   navItems[5],
+  navItems[6],
 ]
 
 export function AdminShell() {

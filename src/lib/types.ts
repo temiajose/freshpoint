@@ -11,6 +11,8 @@ export type Product = {
   emoji: string
   tone: 'red' | 'orange' | 'brown' | 'green' | 'amber' | 'teal'
   stock: number
+  /** Minimum stock level that triggers a restock alert. Defaults to 10. */
+  reorderLevel?: number
   /** Cloudflare R2 object key (or full URL) for the product photo. */
   image?: string | null
   /** Hidden products stay in the catalogue but disappear from the shop and landing page. */

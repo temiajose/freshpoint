@@ -144,6 +144,104 @@ export function dbFetch(path: string, init: RequestInit = {}) {
   return adminFetch(`/rest/v1${path}`, init)
 }
 
+type StockItem = { productId: string; quantity: number }
+type StockRow = { id: string; stock: number | string; is_active?: boolean; updated_at: string }
+
+function stockUnavailable() {
+  return new InputError('Some products are no longer available. Review your basket and try again.')
+}
+
+function missingStockRpc(payload: string, status: number) {
+  if (status === 404) return true
+  const message = payload.toLowerCase()
+  return message.includes('could not find the function public.deduct_stock')
+    || message.includes('could not find the function public.restock_order')
+    || message.includes('pgrst202')
+}
+
+async function readStockRow(productId: string) {
+  const response = await dbFetch(`/products?select=id,stock,is_active,updated_at&id=eq.${encodeURIComponent(productId)}`)
+  if (!response.ok) throw new Error('Stock lookup failed')
+  const rows = await response.json() as StockRow[]
+  return rows[0] ?? null
+}
+
+async function patchStock(item: StockItem, nextStock: number, previous: StockRow) {
+  const response = await dbFetch(
+    `/products?id=eq.${encodeURIComponent(item.productId)}&updated_at=eq.${encodeURIComponent(previous.updated_at)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ stock: nextStock }),
+    },
+  )
+  if (!response.ok) throw new Error('Stock update failed')
+  return (await response.json() as StockRow[]).length > 0
+}
+
+async function deductStockFallback(items: StockItem[]) {
+  const applied: StockItem[] = []
+  try {
+    for (const item of items) {
+      let updated = false
+      for (let attempt = 0; attempt < 8 && !updated; attempt += 1) {
+        const product = await readStockRow(item.productId)
+        if (!product || product.is_active === false || Number(product.stock) < item.quantity) throw stockUnavailable()
+        updated = await patchStock(item, Number(product.stock) - item.quantity, product)
+      }
+      if (!updated) throw stockUnavailable()
+      applied.push(item)
+    }
+  } catch (error) {
+    await restoreStock(applied).catch((restoreError) => console.error('Stock rollback failed:', restoreError))
+    throw error
+  }
+}
+
+export async function deductStock(items: StockItem[]) {
+  if (!items.length) return
+  const payload = JSON.stringify({ p_items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })) })
+  const response = await adminFetch('/rest/v1/rpc/deduct_stock', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: payload,
+  })
+  if (response.ok) {
+    const rows = await response.json() as unknown
+    if (!Array.isArray(rows) || rows.length !== items.length) throw stockUnavailable()
+    return
+  }
+  const text = await response.text()
+  if (missingStockRpc(text, response.status)) {
+    await deductStockFallback(items)
+    return
+  }
+  if (text.toLowerCase().includes('insufficient stock') || text.toLowerCase().includes('unavailable product')) {
+    throw stockUnavailable()
+  }
+  throw new Error('Stock deduction failed')
+}
+
+export async function restoreStock(items: StockItem[]) {
+  if (!items.length) return
+  const response = await adminFetch('/rest/v1/rpc/restock_order_items', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ p_items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })) }),
+  })
+  if (response.ok) return
+  const text = await response.text()
+  if (!missingStockRpc(text, response.status)) throw new Error('Stock restore failed')
+
+  for (const item of items) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const product = await readStockRow(item.productId)
+      if (!product) break
+      if (await patchStock(item, Number(product.stock) + item.quantity, product)) break
+    }
+  }
+}
+
 export type ProfileIdentity = {
   id: string
   username?: string | null
