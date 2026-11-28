@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { BarChart, DonutChart, HorizontalBars, TrendChart } from '../../components/Charts'
 import { useData } from '../../lib/data-store'
 import { formatMoney } from '../../lib/format'
 import type { ActivityEvent, Role } from '../../lib/types'
@@ -141,10 +142,11 @@ export function AdminDashboardPage() {
     const rows = shopper.filter((event) => weekKey(event.createdAt) === date)
     return { week: date, people: uniqueActors(rows), opens: rows.filter((event) => openIds.has(event.id)).length, events: rows.length }
   })
-  const hourlyUsage = Array.from({ length: 24 }, (_, hour) => {
+  const hourlyAll = Array.from({ length: 24 }, (_, hour) => {
     const rows = shopper.filter((event) => hourKey(event.createdAt) === hour)
     return { hour, people: uniqueActors(rows), events: rows.length }
-  }).filter((row) => row.events > 0)
+  })
+  const hourlyUsage = hourlyAll.filter((row) => row.events > 0)
 
   const locationGroups = new Map<string, { country: string; city: string; people: Set<string>; events: number; last: string }>()
   const deviceGroups = new Map<string, { device: string; browser: string; people: Set<string>; events: number }>()
@@ -356,6 +358,18 @@ export function AdminDashboardPage() {
     { label: 'Inventory value', value: formatMoney(products.reduce((sum, product) => sum + product.price * product.stock, 0)), detail: 'Catalogue price × stock' },
   ]
 
+  const revenueTrend = trend.map(([date, row]) => ({ label: date.slice(5), value: Math.round(row.revenue), detail: formatMoney(row.revenue) })).reverse()
+  const funnelBars = funnel.map((step) => ({ label: step.label, value: step.users, detail: step.conversion }))
+  const dailyBehaviourBars = dailyBehaviour.map((row) => ({ label: row.date.slice(5), value: row.sessions }))
+  const usageTrend = dailyUsage.map((row) => ({ label: row.date.slice(5), value: row.people }))
+  const dailyUsageBars = dailyUsage.map((row) => ({ label: row.date.slice(5), value: row.opens }))
+  const weeklyUsageBars = weeklyUsage.map((row) => ({ label: row.week.slice(5), value: row.people }))
+  const hourlyBars = hourlyAll.map((row) => ({ label: String(row.hour).padStart(2, '0'), value: row.events }))
+  const locationSlices = locations.map((row) => ({ label: row.city !== '—' ? `${row.country} · ${row.city}` : row.country, value: row.events }))
+  const deviceSlices = devices.map((row) => ({ label: `${row.device} · ${row.browser}`, value: row.events }))
+  const tabBars = tabUsage.map((row) => ({ label: row.tab, value: row.opens, detail: `${row.people} people` }))
+  const eventBars = eventBreakdown.map((row) => ({ label: row.label, value: row.count, detail: `${row.users} users` }))
+
   return (
     <div className="admin-page">
       <header className="admin-page__head">
@@ -393,22 +407,25 @@ export function AdminDashboardPage() {
       <section className="admin-panel analytics-panel">
         <div className="admin-panel__head"><h2>Analytics</h2><span className="admin-muted">Latest 7 order days</span></div>
         {trend.length ? (
-          <div className="analytics-scroll">
-            <table className="analytics-table">
-              <thead><tr><th>Date</th><th>Orders</th><th>Delivered</th><th>Revenue</th><th>Avg order</th></tr></thead>
-              <tbody>
-                {trend.map(([date, row]) => (
-                  <tr key={date}>
-                    <th scope="row">{date}</th>
-                    <td>{row.orders}</td>
-                    <td>{row.delivered}</td>
-                    <td><strong>{formatMoney(row.revenue)}</strong></td>
-                    <td>{formatMoney(row.orders ? row.revenue / row.orders : 0)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <TrendChart data={revenueTrend} ariaLabel="Order value trend over the latest seven order days" />
+            <div className="analytics-scroll">
+              <table className="analytics-table">
+                <thead><tr><th>Date</th><th>Orders</th><th>Delivered</th><th>Revenue</th><th>Avg order</th></tr></thead>
+                <tbody>
+                  {trend.map(([date, row]) => (
+                    <tr key={date}>
+                      <th scope="row">{date}</th>
+                      <td>{row.orders}</td>
+                      <td>{row.delivered}</td>
+                      <td><strong>{formatMoney(row.revenue)}</strong></td>
+                      <td>{formatMoney(row.orders ? row.revenue / row.orders : 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : <p className="admin-muted">No sales data yet. Placed orders will appear here.</p>}
       </section>
 
@@ -428,6 +445,7 @@ export function AdminDashboardPage() {
 
       <section className="admin-panel analytics-panel">
         <div className="admin-panel__head"><h2>Conversion funnel</h2><span className="admin-muted">Unique accounts</span></div>
+        <HorizontalBars data={funnelBars} ariaLabel="Conversion funnel by unique accounts" />
         <div className="analytics-scroll">
           <table className="analytics-table">
             <thead><tr><th>Step</th><th>Users</th><th>Events</th><th>Conversion</th></tr></thead>
@@ -447,6 +465,7 @@ export function AdminDashboardPage() {
 
       <section className="admin-panel analytics-panel">
         <div className="admin-panel__head"><h2>Daily behaviour</h2><span className="admin-muted">Latest 7 days, newest first</span></div>
+        <BarChart data={dailyBehaviourBars} ariaLabel="Daily session counts for the last seven days" />
         <div className="analytics-scroll">
           <table className="analytics-table">
             <thead><tr><th>Date</th><th>Sessions</th><th>Catalogue</th><th>Adds</th><th>Checkouts</th><th>Orders</th></tr></thead>
@@ -468,6 +487,7 @@ export function AdminDashboardPage() {
 
       <section className="admin-panel analytics-panel">
         <div className="admin-panel__head"><h2>App usage</h2><span className="admin-muted">Customer accounts · UTC</span></div>
+        <TrendChart data={usageTrend} ariaLabel="Daily active customer accounts over the last fourteen days" color="#0ea5e9" />
         <div className="analytics-scroll">
           <table className="analytics-table">
             <thead><tr><th>Signal</th><th>Value</th><th>Detail</th></tr></thead>
@@ -483,6 +503,7 @@ export function AdminDashboardPage() {
       <div className="admin-columns">
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Daily usage</h2><span className="admin-muted">Last 14 days</span></div>
+          <BarChart data={dailyUsageBars} ariaLabel="App opens per day over the last fourteen days" />
           <div className="analytics-scroll">
             <table className="analytics-table">
               <thead><tr><th>Date</th><th>People</th><th>Opens</th><th>Events</th></tr></thead>
@@ -497,6 +518,7 @@ export function AdminDashboardPage() {
 
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Weekly usage</h2><span className="admin-muted">Last 8 weeks, starting Monday</span></div>
+          <BarChart data={weeklyUsageBars} ariaLabel="Active customer accounts per week over the last eight weeks" color="#0ea5e9" />
           <div className="analytics-scroll">
             <table className="analytics-table">
               <thead><tr><th>Week</th><th>People</th><th>Opens</th><th>Events</th></tr></thead>
@@ -513,6 +535,7 @@ export function AdminDashboardPage() {
       <div className="admin-columns">
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Usage by hour</h2><span className="admin-muted">Hour of day · UTC</span></div>
+          <BarChart data={hourlyBars} ariaLabel="Histogram of app events by hour of day" color="#f59e0b" />
           {hourlyUsage.length ? (
             <>
               <div className="analytics-scroll">
@@ -532,6 +555,7 @@ export function AdminDashboardPage() {
 
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Where customers access from</h2><span className="admin-muted">All roles · derived on the server</span></div>
+          <DonutChart data={locationSlices} ariaLabel="Share of app events by country and city" unit="events" />
           {locations.length ? (
             <div className="analytics-scroll">
               <table className="analytics-table">
@@ -553,6 +577,7 @@ export function AdminDashboardPage() {
       <div className="admin-columns">
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Devices & browsers</h2><span className="admin-muted">Derived from request headers</span></div>
+          <DonutChart data={deviceSlices} ariaLabel="Share of app events by device and browser" unit="events" />
           {devices.length ? (
             <div className="analytics-scroll">
               <table className="analytics-table">
@@ -571,6 +596,7 @@ export function AdminDashboardPage() {
 
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Tab usage</h2><span className="admin-muted">Which areas people open</span></div>
+          <HorizontalBars data={tabBars} ariaLabel="Tab opens by app area" />
           {tabUsage.length ? (
             <div className="analytics-scroll">
               <table className="analytics-table">
@@ -589,6 +615,7 @@ export function AdminDashboardPage() {
       <div className="admin-columns">
         <section className="admin-panel analytics-panel">
           <div className="admin-panel__head"><h2>Event breakdown</h2><span className="admin-muted">Top 10 actions</span></div>
+          <HorizontalBars data={eventBars} ariaLabel="Most frequent tracked actions" />
           {eventBreakdown.length ? (
             <div className="analytics-scroll">
               <table className="analytics-table">
