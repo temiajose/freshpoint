@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { AuthShell } from '../components/AuthShell'
 import { OtpInput } from '../components/OtpInput'
+import { clearPendingVerification, readPendingVerification } from '../lib/pending-verification'
 import { homePathForUser } from '../lib/roles'
 import { useSiteSettings } from '../lib/site-content'
 import { supabase } from '../lib/supabase'
@@ -21,21 +22,29 @@ export function VerifyPage() {
   const { settings } = useSiteSettings()
   const copy = settings.interface.verify
   const common = settings.interface.common
-  const flow = (location.state as VerifyState | null)?.email ? (location.state as VerifyState) : null
+  const state = location.state as VerifyState | null
+  const storedEmail = readPendingVerification()
+  const resumed = !state?.email && Boolean(storedEmail)
+  const flow = state?.email
+    ? state
+    : resumed
+      ? { email: storedEmail, password: '', mode: 'signup' as const }
+      : null
+  const flowEmail = flow?.email ?? ''
 
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [countdown, setCountdown] = useState(RESEND_SECONDS)
+  const [countdown, setCountdown] = useState(resumed ? 0 : RESEND_SECONDS)
   const [fallbackPassword, setFallbackPassword] = useState('')
 
   useEffect(() => {
-    if (!flow) return
+    if (!flowEmail) return
     const timer = window.setInterval(() => {
       setCountdown((value) => (value > 0 ? value - 1 : 0))
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [flow])
+  }, [flowEmail])
 
   if (!flow) return <Navigate to="/login" replace />
 
@@ -77,6 +86,7 @@ export function VerifyPage() {
         refresh_token: result.refresh_token,
       })
       if (sessionError) throw sessionError
+      clearPendingVerification()
       navigate(homePathForUser(sessionData.user), { replace: true })
     } catch {
       setError(copy.codeError)
@@ -104,7 +114,12 @@ export function VerifyPage() {
     <AuthShell
       eyebrow={copy.eyebrow}
       heading={copy.heading}
-      footer={<>{copy.wrongAddress} <Link to="/signup">{copy.differentEmail}</Link></>}
+      footer={
+        <>
+          {copy.wrongAddress}{' '}
+          <Link to="/signup" onClick={() => clearPendingVerification()}>{copy.differentEmail}</Link>
+        </>
+      }
     >
       <p className="auth-card__intro">
         {copy.intro} <strong>{maskEmail(flow.email)}</strong>. {copy.introSuffix}
@@ -123,6 +138,7 @@ export function VerifyPage() {
             <input id="verify-password" type="password" autoComplete="current-password"
               placeholder={copy.fallbackPlaceholder} value={fallbackPassword}
               onChange={(event) => setFallbackPassword(event.target.value)} />
+            <p className="section-hint">{copy.enterPassword}</p>
           </div>
         ) : null}
 

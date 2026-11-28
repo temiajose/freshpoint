@@ -3,7 +3,7 @@ import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import {
   AuthError, ForbiddenError, InputError, adminFetch, assertAuthConfigured, clearLoginAttempts,
   consumeLoginAttempt, dbFetch, findProfileByPhone, findProfileByUsername, isValidPushEndpoint,
-  listAuditLogs, loginIdentityKey, loginIpKey, pushSubscriptionsFromMetadata, readJson, readUploadedImage,
+  listAuditLogPage, listAuditLogs, loginIdentityKey, loginIpKey, pushSubscriptionsFromMetadata, readJson, readUploadedImage,
   recordAudit, requireAdmin, requireStaff,
   requireUser, roleFromUser, signInWithPassword, vapidPublicKeyForClient, send, clientEventContext,
   type AuthUser, type ApiRequest, type ApiResponse,
@@ -454,7 +454,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (requestUrl.searchParams.get('view') === 'audit') {
       await requireAdmin(req)
-      return send(res, 200, await listAuditLogs())
+      const limit = Math.min(100, Math.max(1, Number(requestUrl.searchParams.get('limit')) || 25))
+      const offset = Math.max(0, Number(requestUrl.searchParams.get('offset')) || 0)
+      return send(res, 200, await listAuditLogPage(limit, offset, {
+        action: requestUrl.searchParams.get('action') ?? '',
+        search: requestUrl.searchParams.get('search') ?? '',
+        from: requestUrl.searchParams.get('from') ?? '',
+        to: requestUrl.searchParams.get('to') ?? '',
+      }))
     }
 
     await requireStaff(req)

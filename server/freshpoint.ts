@@ -169,6 +169,20 @@ export async function findProfileByPhone(phone: string): Promise<ProfileIdentity
   return rows.find((row) => String(row.phone ?? '').replace(/\D/g, '') === digits) ?? null
 }
 
+export type PendingConfirmation = {
+  email: string
+  full_name: string
+  created_at: string
+  expires_at: string
+}
+
+export async function getPendingConfirmation(email: string): Promise<PendingConfirmation | null> {
+  const response = await dbFetch(`/email_confirmations?select=email,full_name,created_at,expires_at&email=eq.${encodeURIComponent(email)}`)
+  if (!response.ok) throw new Error('Confirmation lookup failed')
+  const rows = await response.json() as PendingConfirmation[]
+  return rows[0] ?? null
+}
+
 /** Usernames and phones reserved by signups that are still awaiting confirmation. */
 export async function pendingIdentityExists(field: 'username' | 'phone', value: string): Promise<boolean> {
   const path = field === 'username'
@@ -571,22 +585,82 @@ export async function signInWithPassword(
   return data as TokenSession
 }
 
-export async function listAuditLogs(limit = 200, offset = 0): Promise<AuditEntry[]> {
-  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 1000)
+export type AuditLogFilters = {
+  action?: string
+  search?: string
+  from?: string
+  to?: string
+}
+
+export type AuditLogPage = {
+  entries: AuditEntry[]
+  total: number
+  limit: number
+  offset: number
+  actions: string[]
+}
+
+function auditDateBound(value: string | undefined, end = false) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}/.test(value)) return ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? `${value}T${end ? '23:59:59.999' : '00:00:00.000'}Z`
+    : value
+}
+
+function auditFilterQuery(filters: AuditLogFilters) {
+  const parts = ['action=neq.auth.login_attempt']
+  const action = String(filters.action ?? '').trim().slice(0, 80)
+  if (action) parts.push(`action=eq.${encodeURIComponent(action)}`)
+  const from = auditDateBound(filters.from)
+  if (from) parts.push(`created_at=gte.${encodeURIComponent(from)}`)
+  const to = auditDateBound(filters.to, true)
+  if (to) parts.push(`created_at=lte.${encodeURIComponent(to)}`)
+  const search = String(filters.search ?? '').trim().slice(0, 100)
+  if (search) {
+    const escaped = search.replace(/[\\%_]/g, (char) => `\\${char}`)
+    const term = encodeURIComponent(`%${escaped}%`)
+    parts.push(`or=(actor_email.ilike.${term},action.ilike.${term},target_type.ilike.${term},target_id.ilike.${term})`)
+  }
+  return parts.join('&')
+}
+
+export async function listAuditLogPage(limit: number, offset: number, filters: AuditLogFilters): Promise<AuditLogPage> {
+  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 100)
   const safeOffset = Math.max(Math.floor(offset), 0)
-  const response = await dbFetch(`/audit_logs?select=id,created_at,actor_id,actor_email,actor_role,action,target_type,target_id,details&action=neq.auth.login_attempt&order=created_at.desc&limit=${safeLimit}&offset=${safeOffset}`)
+  const query = auditFilterQuery(filters)
+  const response = await dbFetch(
+    `/audit_logs?select=id,created_at,actor_id,actor_email,actor_role,action,target_type,target_id,details&${query}&order=created_at.desc&limit=${safeLimit}&offset=${safeOffset}`,
+    { headers: { Prefer: 'count=exact' } },
+  )
   if (!response.ok) throw new Error('Audit log lookup failed')
-  const rows = await response.json() as Array<{
-    id: number | string
-    created_at: string
-    actor_id: string | null
-    actor_email: string | null
-    actor_role: string | null
-    action: string
-    target_type: string
-    target_id: string | null
-    details: Record<string, unknown> | null
-  }>
+  const range = response.headers.get('content-range') ?? ''
+  const total = Math.max(0, Number(range.split('/').pop()) || 0)
+  const actionsResponse = await dbFetch('/audit_logs?select=action&action=neq.auth.login_attempt&order=action.asc&limit=1000')
+  if (!actionsResponse.ok) throw new Error('Audit actions lookup failed')
+  const actionRows = await actionsResponse.json() as Array<{ action: string }>
+  const actions = [...new Set(actionRows.map((row) => row.action).filter(Boolean))]
+  return {
+    entries: mapAuditRows(await response.json() as AuditRow[]),
+    total,
+    limit: safeLimit,
+    offset: safeOffset,
+    actions,
+  }
+}
+
+type AuditRow = {
+  id: number | string
+  created_at: string
+  actor_id: string | null
+  actor_email: string | null
+  actor_role: string | null
+  action: string
+  target_type: string
+  target_id: string | null
+  details: Record<string, unknown> | null
+}
+
+function mapAuditRows(rows: AuditRow[]): AuditEntry[] {
   return rows.map((row) => ({
     id: String(row.id),
     createdAt: row.created_at,
@@ -598,6 +672,14 @@ export async function listAuditLogs(limit = 200, offset = 0): Promise<AuditEntry
     targetId: row.target_id ?? '',
     details: row.details ?? {},
   }))
+}
+
+export async function listAuditLogs(limit = 200, offset = 0): Promise<AuditEntry[]> {
+  const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 1000)
+  const safeOffset = Math.max(Math.floor(offset), 0)
+  const response = await dbFetch(`/audit_logs?select=id,created_at,actor_id,actor_email,actor_role,action,target_type,target_id,details&action=neq.auth.login_attempt&order=created_at.desc&limit=${safeLimit}&offset=${safeOffset}`)
+  if (!response.ok) throw new Error('Audit log lookup failed')
+  return mapAuditRows(await response.json() as AuditRow[])
 }
 
 function bearerToken(req: ApiRequest) {

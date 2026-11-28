@@ -1,6 +1,6 @@
 import {
-  InputError, adminFetch, assertConfigured, dbFetch, findProfileByUsername, hashCode, newCode, codeExpiry,
-  pendingIdentityExists, readJson, recordAudit, send, sendConfirmationEmail,
+  InputError, adminFetch, assertConfigured, dbFetch, findProfileByUsername, getPendingConfirmation,
+  hashCode, newCode, codeExpiry, pendingIdentityExists, readJson, recordAudit, send, sendConfirmationEmail,
   type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
@@ -23,6 +23,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (fullName.length < 2) throw new InputError('Enter your full name.')
     if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new InputError('Use 3–20 letters, numbers or underscores for your username.')
     if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) throw new InputError('Enter a valid phone number.')
+
+    // An interrupted signup already owns this email. Send the client back to
+    // verification instead of trying to create a second unconfirmed account.
+    if (await getPendingConfirmation(email)) {
+      return send(res, 200, { ok: true, resume: true, email })
+    }
 
     if (await findProfileByUsername(username) || await pendingIdentityExists('username', username)) {
       throw new InputError('That username is taken. Choose another.')

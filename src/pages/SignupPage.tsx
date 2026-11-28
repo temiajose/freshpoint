@@ -4,6 +4,7 @@ import { AuthShell } from '../components/AuthShell'
 import { PhoneField } from '../components/PhoneField'
 import { countries, defaultCountry, isValidNationalNumber, toE164 } from '../lib/countries'
 import { useAuth } from '../lib/auth-context'
+import { savePendingVerification } from '../lib/pending-verification'
 import { homePathForUser } from '../lib/roles'
 import { useSiteSettings } from '../lib/site-content'
 import type { VerifyState } from '../lib/auth-context'
@@ -78,18 +79,19 @@ export function SignupPage() {
           phone: fullPhone,
         }),
       })
-      const result = await response.json() as { ok?: boolean; error?: string }
+      const result = await response.json() as { ok?: boolean; error?: string; resume?: boolean; email?: string }
       if (!response.ok || !result.ok) {
         setFormError(result.error ?? copy.error)
         setLoading(false)
         return
       }
 
+      savePendingVerification(cleanEmail)
       setLoading(false)
       navigate('/verify', {
         state: {
           email: cleanEmail,
-          password,
+          password: result.resume ? '' : password,
           mode: 'signup',
           details: {
             fullName: fullName.trim(),
