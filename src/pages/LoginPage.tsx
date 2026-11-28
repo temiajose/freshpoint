@@ -118,7 +118,7 @@ export function LoginPage() {
             role="tab"
             aria-selected={method === item.value}
             className={`login-method${method === item.value ? ' login-method--active' : ''}`}
-            onClick={() => { setMethod(item.value); setError('') }}
+            onClick={() => { setMethod(item.value); setError(''); setServerError(false) }}
             disabled={loading}
           >
             {item.label}
@@ -133,7 +133,7 @@ export function LoginPage() {
             onCountryChange={setCountryCode}
             value={phone}
             onChange={setPhone}
-            error={method === 'phone' ? error : undefined}
+            error={method === 'phone' && !serverError ? error : undefined}
             disabled={loading}
           />
         ) : (

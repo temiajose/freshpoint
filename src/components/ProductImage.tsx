@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { imageUrl } from '../lib/assets'
+import { imageUrl, thumbnailUrl } from '../lib/assets'
 
 type ProductImageProps = {
   image?: string | null
@@ -9,19 +9,23 @@ type ProductImageProps = {
 }
 
 export function ProductImage({ image, className = '', alt = '' }: ProductImageProps) {
-  const [failed, setFailed] = useState(false)
-  const src = !failed ? imageUrl(image) : ''
+  const [attempt, setAttempt] = useState(0)
+  const full = imageUrl(image)
+  const thumb = thumbnailUrl(image)
+  const candidates = thumb && thumb !== full ? [thumb, full] : full ? [full] : []
+  const src = candidates[attempt]
 
-  if (src) {
-    return (
-      <img
-        className={`product-image ${className}`.trim()}
-        src={src}
-        alt={alt}
-        loading="lazy"
-        onError={() => setFailed(true)}
-      />
-    )
+  if (!src) {
+    return <span className={`product-image-placeholder ${className}`.trim()} aria-hidden="true" />
   }
-  return <span className={`product-image-placeholder ${className}`.trim()} aria-hidden="true" />
+  return (
+    <img
+      className={`product-image ${className}`.trim()}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setAttempt((value) => value + 1)}
+    />
+  )
 }

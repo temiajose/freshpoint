@@ -25,10 +25,6 @@ export function DashboardPage() {
       </header>
 
       <section className="app-section">
-        <div className="app-section__head">
-          <h2>{copy.catalogueTitle}</h2>
-        </div>
-        <p className="section-hint">{copy.catalogueIntro}</p>
         <ProductCatalogue />
       </section>
 

@@ -1,6 +1,7 @@
 import {
-  InputError, adminFetch, assertConfigured, dbFetch, hashCode, publicFetch,
-  readJson, send, sendWelcomeEmail, type ApiRequest, type ApiResponse,
+  InputError, adminFetch, assertConfigured, checkOtpRate, clearOtpRate, dbFetch, hashCode,
+  publicFetch, readJson, send, sendWelcomeEmail, verifyCodeRecord,
+  type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
 type Confirmation = {
@@ -29,23 +30,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       throw new InputError(INVALID)
     }
 
-    const recordResponse = await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(email)}&select=*`)
-    if (!recordResponse.ok) throw new Error('Confirmation lookup failed')
-    const records = await recordResponse.json() as Confirmation[]
-    const record = records[0]
-
-    if (!record || record.attempts >= 5 || new Date(record.expires_at).getTime() < Date.now()) {
-      throw new InputError(INVALID)
+    const rate = await checkOtpRate(req, 'verify-email', email)
+    if (!rate.allowed) {
+      return send(res, 429, { error: 'Too many attempts. Please try again shortly.', retryAfter: rate.retryAfter })
     }
 
-    if (hashCode(code) !== record.code_hash) {
-      await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(email)}`, {
-        method: 'PATCH',
-        headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ attempts: record.attempts + 1 }),
-      })
-      throw new InputError(INVALID)
-    }
+    const verified = await verifyCodeRecord<Confirmation>('email_confirmations', email, hashCode(code))
+    if (!verified.valid || !verified.record) throw new InputError(INVALID)
+    const record = verified.record
 
     const confirmResponse = await adminFetch(`/auth/v1/admin/users/${record.user_id}`, {
       method: 'PUT',
@@ -87,10 +79,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       console.error('Welcome email failed:', emailError)
     }
 
-    await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(email)}`, {
-      method: 'DELETE',
-      headers: { Prefer: 'return=minimal' },
-    })
+    await clearOtpRate('verify-email', email)
 
     return send(res, 200, {
       ok: true,

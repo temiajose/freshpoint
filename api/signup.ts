@@ -1,6 +1,6 @@
 import {
   InputError, adminFetch, assertConfigured, dbFetch, hashCode, newCode, codeExpiry,
-  publicFetch, readJson, recordAudit, send, sendConfirmationEmail,
+  readJson, recordAudit, send, sendConfirmationEmail,
   type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
@@ -24,7 +24,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new InputError('Use 3–20 letters, numbers or underscores for your username.')
     if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) throw new InputError('Enter a valid phone number.')
 
-    const takenResponse = await publicFetch('/rest/v1/rpc/username_exists', {
+    const takenResponse = await dbFetch('/rpc/username_exists', {
       method: 'POST',
       body: JSON.stringify({ p_username: username }),
     })

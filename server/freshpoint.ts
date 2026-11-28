@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomInt } from 'node:crypto'
 import { sendNotification, setVapidDetails } from 'web-push'
 
 export type ApiRequest = {
@@ -17,6 +17,55 @@ export type ApiResponse = {
 export class InputError extends Error {}
 export class AuthError extends Error {}
 export class ForbiddenError extends Error {}
+
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+const imageTypes = {
+  jpg: { extension: 'jpg', contentType: 'image/jpeg' },
+  png: { extension: 'png', contentType: 'image/png' },
+  webp: { extension: 'webp', contentType: 'image/webp' },
+} as const
+
+export function detectImage(buffer: Buffer): keyof typeof imageTypes | null {
+  if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9 ? 'jpg' : null
+  }
+  if (buffer.length >= 24
+    && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    && buffer.subarray(12, 16).toString() === 'IHDR') {
+    return 'png'
+  }
+  if (buffer.length >= 20
+    && buffer.subarray(0, 4).toString() === 'RIFF'
+    && buffer.subarray(8, 12).toString() === 'WEBP'
+    && buffer.readUInt32LE(4) === buffer.length - 8
+    && ['VP8 ', 'VP8L', 'VP8X'].includes(buffer.subarray(12, 16).toString())) {
+    return 'webp'
+  }
+  return null
+}
+
+export async function readUploadedImage(
+  req: ApiRequest,
+  maxBytes = MAX_IMAGE_BYTES,
+): Promise<{ buffer: Buffer; contentType: string; extension: string }> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+    size += buffer.length
+    if (size > maxBytes) {
+      throw new InputError(`Images must be smaller than ${Math.round(maxBytes / 1024 / 1024)} MB.`)
+    }
+    chunks.push(buffer)
+  }
+  if (!size) throw new InputError('Choose an image to upload.')
+
+  const buffer = Buffer.concat(chunks)
+  const kind = detectImage(buffer)
+  if (!kind) throw new InputError('Choose a valid JPEG, PNG or WebP image.')
+  return { buffer, ...imageTypes[kind] }
+}
 
 const supabaseUrl = (process.env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '')
 const anonKey = process.env.VITE_SUPABASE_ANON_KEY ?? ''
@@ -60,6 +109,12 @@ export async function readJson(req: ApiRequest): Promise<Record<string, unknown>
 export function assertConfigured() {
   if (!supabaseUrl || !anonKey || !secretKey || !resendKey) {
     throw new Error('Email services are not configured')
+  }
+}
+
+export function assertAuthConfigured() {
+  if (!supabaseUrl || !anonKey || !secretKey) {
+    throw new Error('Authentication is not configured')
   }
 }
 
@@ -161,58 +216,99 @@ export function loginIdentityKey(surface: string, identifier: string) {
   return `login:${loginHash(`${surface}:${identifier.trim().toLowerCase()}`)}`
 }
 
+export function otpRateKey(kind: string, identifier: string) {
+  return `otp:${loginHash(`${kind}:${identifier.trim().toLowerCase()}`)}`
+}
+
 export function loginIpKey(req: ApiRequest) {
-  const raw = req.headers['x-real-ip'] ?? req.headers['x-forwarded-for'] ?? ''
-  const value = Array.isArray(raw) ? raw[0] : raw
-  const ip = String(value ?? '').split(',')[0].trim().slice(0, 64) || 'unknown'
+  const headerNames = ['x-vercel-forwarded-for', 'x-real-ip', 'x-forwarded-for']
+  let raw = ''
+  for (const name of headerNames) {
+    const value = req.headers[name]
+    if (value) {
+      raw = Array.isArray(value) ? value[0] : value
+      break
+    }
+  }
+  const ip = String(raw ?? '').split(',')[0].trim().slice(0, 64) || 'unknown'
   return `login-ip:${loginHash(ip)}`
 }
 
-async function consumeLoginAttemptFromStore(key: string, limit: number, windowSeconds: number): Promise<LoginRateCheck> {
-  const now = Date.now()
-  const timestamp = new Date(now).toISOString()
-  const cutoff = new Date(now - windowSeconds * 1000).toISOString()
-  const cleanupBefore = new Date(now - 24 * 60 * 60 * 1000).toISOString()
+type RateRow = {
+  attempts: number
+  created_at: string
+  expires_at: string
+  updated_at: string
+}
 
-  // email_confirmations is server-only and has a primary key, so each attempt
-  // is an atomic insert without disturbing real confirmation codes.
-  void dbFetch(`/email_confirmations?full_name=eq.login&created_at=lt.${encodeURIComponent(cleanupBefore)}`, {
-    method: 'DELETE',
-    headers: { Prefer: 'return=minimal' },
-  }).catch(() => undefined)
+async function consumeLoginAttemptFromStore(
+  key: string,
+  limit: number,
+  windowSeconds: number,
+  blockSeconds: number,
+): Promise<LoginRateCheck> {
+  for (let round = 0; round < 5; round += 1) {
+    const now = Date.now()
+    const nowIso = new Date(now).toISOString()
+    const read = await dbFetch(`/email_confirmations?select=attempts,created_at,expires_at,updated_at&email=eq.${encodeURIComponent(key)}`)
+    if (!read.ok) throw new Error('Rate limit lookup failed')
+    const row = (await read.json() as RateRow[])[0]
 
-  const write = await dbFetch('/email_confirmations', {
-    method: 'POST',
-    headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify({
-      email: `${key}:${randomUUID()}`,
-      user_id: '00000000-0000-0000-0000-000000000000',
-      code_hash: key,
-      full_name: 'login',
-      username: 'attempt',
-      account_type: 'household',
-      attempts: 1,
-      expires_at: new Date(now + windowSeconds * 1000).toISOString(),
-      created_at: timestamp,
-      updated_at: timestamp,
-    }),
-  })
-  if (!write.ok) throw new Error('Rate limit write failed')
+    if (!row) {
+      const insert = await dbFetch('/email_confirmations', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          email: key,
+          user_id: '00000000-0000-0000-0000-000000000000',
+          code_hash: key,
+          full_name: 'login',
+          username: 'attempt',
+          account_type: 'household',
+          attempts: 1,
+          expires_at: nowIso,
+          created_at: nowIso,
+          updated_at: nowIso,
+        }),
+      })
+      if (insert.ok) return { allowed: true, retryAfter: 0, attemptsRemaining: Math.max(limit - 1, 0) }
+      if (insert.status === 409) continue
+      throw new Error('Rate limit write failed')
+    }
 
-  const read = await dbFetch(
-    `/email_confirmations?select=created_at&full_name=eq.login&code_hash=eq.${encodeURIComponent(key)}&created_at=gte.${encodeURIComponent(cutoff)}&order=created_at.desc&limit=${limit}`,
-  )
-  if (!read.ok) throw new Error('Rate limit lookup failed')
-  const rows = await read.json() as Array<{ created_at: string }>
-  if (rows.length < limit) {
-    return { allowed: true, retryAfter: 0, attemptsRemaining: Math.max(limit - rows.length, 0) }
+    const blockedUntil = new Date(row.expires_at).getTime()
+    if (Number.isFinite(blockedUntil) && blockedUntil > now && row.attempts >= limit) {
+      return {
+        allowed: false,
+        retryAfter: Math.max(1, Math.ceil((blockedUntil - now) / 1000)),
+        attemptsRemaining: 0,
+      }
+    }
+
+    const firstFailure = new Date(row.created_at).getTime()
+    const expired = !Number.isFinite(firstFailure) || firstFailure <= now - windowSeconds * 1000
+    const attempts = expired ? 1 : row.attempts + 1
+    const expiresAt = new Date(attempts >= limit ? now + blockSeconds * 1000 : now).toISOString()
+    const update = await dbFetch(
+      `/email_confirmations?email=eq.${encodeURIComponent(key)}&updated_at=eq.${encodeURIComponent(row.updated_at)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          attempts,
+          created_at: expired ? nowIso : row.created_at,
+          expires_at: expiresAt,
+          updated_at: nowIso,
+        }),
+      },
+    )
+    if (!update.ok) throw new Error('Rate limit write failed')
+    if ((await update.json() as unknown[]).length) {
+      if (attempts >= limit) return { allowed: false, retryAfter: blockSeconds, attemptsRemaining: 0 }
+      return { allowed: true, retryAfter: 0, attemptsRemaining: Math.max(limit - attempts, 0) }
+    }
   }
-
-  const oldest = new Date(rows[rows.length - 1]?.created_at ?? '').getTime()
-  const retryAfter = Number.isFinite(oldest)
-    ? Math.max(1, Math.ceil((oldest + windowSeconds * 1000 - now) / 1000))
-    : windowSeconds
-  return { allowed: false, retryAfter, attemptsRemaining: 0 }
+  throw new Error('Rate limit conflict')
 }
 
 export async function consumeLoginAttempt(
@@ -244,7 +340,7 @@ export async function consumeLoginAttempt(
     }
   }
 
-  return consumeLoginAttemptFromStore(key, limit, windowSeconds)
+  return consumeLoginAttemptFromStore(key, limit, windowSeconds, blockSeconds)
 }
 
 export async function clearLoginAttempts(keys: string[]) {
@@ -254,11 +350,136 @@ export async function clearLoginAttempts(keys: string[]) {
       method: 'DELETE',
       headers: { Prefer: 'return=minimal' },
     })
-    await dbFetch(`/email_confirmations?full_name=eq.login&code_hash=eq.${encodeURIComponent(key)}`, {
+    await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(key)}`, {
       method: 'DELETE',
       headers: { Prefer: 'return=minimal' },
     })
   }))
+}
+
+export async function checkOtpRate(req: ApiRequest, kind: string, identifier: string) {
+  const accountKey = otpRateKey(kind, identifier)
+  const ipKey = otpRateKey(`${kind}-ip`, loginIpKey(req))
+  const checks = await Promise.all([
+    consumeLoginAttempt(accountKey, 20, 900, 900),
+    consumeLoginAttempt(ipKey, 100, 900, 900),
+  ])
+  const limited = checks.find((check) => !check.allowed)
+  return { allowed: !limited, retryAfter: limited?.retryAfter ?? 0, accountKey }
+}
+
+export async function clearOtpRate(kind: string, identifier: string) {
+  await clearLoginAttempts([otpRateKey(kind, identifier)])
+}
+
+export type VerifiedCode<T> = {
+  valid: boolean
+  attemptsRemaining: number
+  record: T | null
+}
+
+/** Atomically consume a one-time code with compare-and-swap concurrency safety. */
+export async function verifyCodeRecord<T extends Record<string, unknown>>(
+  table: 'email_confirmations' | 'password_resets',
+  email: string,
+  codeHash: string,
+  maxAttempts = 5,
+): Promise<VerifiedCode<T>> {
+  const rpc = await dbFetch('/rpc/consume_otp_attempt', {
+    method: 'POST',
+    body: JSON.stringify({ p_table: table, p_email: email, p_code_hash: codeHash, p_max_attempts: maxAttempts }),
+  }).catch(() => null)
+  if (rpc?.ok) {
+    const payload = await rpc.json() as unknown
+    const rows = Array.isArray(payload) ? payload : [payload]
+    const row = rows[0] as { valid?: boolean; attempts_remaining?: number; payload?: T } | undefined
+    if (row && typeof row.valid === 'boolean') {
+      return {
+        valid: row.valid,
+        attemptsRemaining: Math.max(0, Number(row.attempts_remaining) || 0),
+        record: row.valid ? row.payload ?? null : null,
+      }
+    }
+  }
+
+  for (let round = 0; round < 5; round += 1) {
+    const read = await dbFetch(`/${table}?select=*&email=eq.${encodeURIComponent(email)}`)
+    if (!read.ok) throw new Error('Code lookup failed')
+    const record = (await read.json() as Array<T & {
+      attempts: number
+      code_hash: string
+      expires_at: string
+      updated_at: string
+    }>)[0]
+    if (!record || record.attempts >= maxAttempts || Date.parse(record.expires_at) < Date.now()) {
+      return { valid: false, attemptsRemaining: 0, record: null }
+    }
+
+    if (record.code_hash !== codeHash) {
+      const update = await dbFetch(
+        `/${table}?email=eq.${encodeURIComponent(email)}&updated_at=eq.${encodeURIComponent(record.updated_at)}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ attempts: record.attempts + 1 }),
+        },
+      )
+      if (!update.ok) throw new Error('Code attempt update failed')
+      if ((await update.json() as unknown[]).length) {
+        return {
+          valid: false,
+          attemptsRemaining: Math.max(maxAttempts - record.attempts - 1, 0),
+          record: null,
+        }
+      }
+      continue
+    }
+
+    const removed = await dbFetch(
+      `/${table}?email=eq.${encodeURIComponent(email)}&code_hash=eq.${encodeURIComponent(codeHash)}&attempts=eq.${record.attempts}`,
+      { method: 'DELETE', headers: { Prefer: 'return=representation' } },
+    )
+    if (!removed.ok) throw new Error('Code consumption failed')
+    if ((await removed.json() as unknown[]).length) {
+      return { valid: true, attemptsRemaining: maxAttempts - record.attempts, record }
+    }
+  }
+  throw new Error('Code verification conflict')
+}
+
+export async function refreshConfirmationCode(
+  email: string,
+  codeHash: string,
+  expiresAt: string,
+): Promise<{ throttled: boolean; fullName: string }> {
+  for (let round = 0; round < 5; round += 1) {
+    const read = await dbFetch(`/email_confirmations?select=full_name,created_at,updated_at&email=eq.${encodeURIComponent(email)}`)
+    if (!read.ok) throw new Error('Confirmation lookup failed')
+    const row = (await read.json() as Array<{ full_name: string; created_at: string; updated_at: string }>)[0]
+    if (!row) throw new InputError('Start signup again to receive a new code.')
+    if (Date.now() - new Date(row.created_at).getTime() < 30_000) {
+      return { throttled: true, fullName: row.full_name }
+    }
+
+    const update = await dbFetch(
+      `/email_confirmations?email=eq.${encodeURIComponent(email)}&updated_at=eq.${encodeURIComponent(row.updated_at)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          code_hash: codeHash,
+          attempts: 0,
+          expires_at: expiresAt,
+          created_at: new Date().toISOString(),
+        }),
+      },
+    )
+    if (!update.ok) throw new Error('Could not refresh code')
+    if ((await update.json() as unknown[]).length) {
+      return { throttled: false, fullName: row.full_name }
+    }
+  }
+  throw new Error('Code refresh conflict')
 }
 
 export async function signInWithPassword(
@@ -276,9 +497,10 @@ export async function signInWithPassword(
   return data as TokenSession
 }
 
-export async function listAuditLogs(limit = 200): Promise<AuditEntry[]> {
+export async function listAuditLogs(limit = 200, offset = 0): Promise<AuditEntry[]> {
   const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 1000)
-  const response = await dbFetch(`/audit_logs?select=id,created_at,actor_id,actor_email,actor_role,action,target_type,target_id,details&action=neq.auth.login_attempt&order=created_at.desc&limit=${safeLimit}`)
+  const safeOffset = Math.max(Math.floor(offset), 0)
+  const response = await dbFetch(`/audit_logs?select=id,created_at,actor_id,actor_email,actor_role,action,target_type,target_id,details&action=neq.auth.login_attempt&order=created_at.desc&limit=${safeLimit}&offset=${safeOffset}`)
   if (!response.ok) throw new Error('Audit log lookup failed')
   const rows = await response.json() as Array<{
     id: number | string
@@ -453,8 +675,39 @@ type PushUser = {
   user_metadata?: Record<string, unknown>
 }
 
+export type PushSubscriptionRow = { endpoint: string; keys: { p256dh: string; auth: string } }
+
+/** Temporary compatibility for databases that have not run push-subscriptions.sql yet. */
+export function pushSubscriptionsFromMetadata(user: AuthUser): PushSubscriptionRow[] {
+  const stored = user.user_metadata?.pushSubscriptions
+  if (!Array.isArray(stored)) return []
+  const rows: PushSubscriptionRow[] = []
+  for (const entry of stored) {
+    const candidate = entry as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }
+    const endpoint = String(candidate?.endpoint ?? '')
+    const p256dh = String(candidate?.keys?.p256dh ?? '')
+    const auth = String(candidate?.keys?.auth ?? '')
+    if (isValidPushEndpoint(endpoint) && p256dh && auth) rows.push({ endpoint, keys: { p256dh, auth } })
+  }
+  return rows
+}
+
 export function vapidPublicKeyForClient() {
   return vapidPublicKey
+}
+
+export function isValidPushEndpoint(value: string) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (host === 'localhost' || host.endsWith('.localhost')) return false
+    if (host === '0.0.0.0' || host === '::1' || host.includes(':')) return false
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false
+    return true
+  } catch {
+    return false
+  }
 }
 
 export async function sendPush(
@@ -464,25 +717,49 @@ export async function sendPush(
   audience: { userIds?: string[]; staff?: boolean } = {},
 ) {
   if (!vapidPublicKey || !vapidPrivateKey) return
-  const userIds = audience.userIds ? new Set(audience.userIds) : null
 
-  const response = await adminFetch('/auth/v1/admin/users?per_page=500')
-  if (!response.ok) return
-  const payload = await response.json() as { users?: PushUser[] }
+  const storedResponse = await dbFetch('/push_subscriptions?select=user_id,endpoint,keys&limit=1000')
+  const useMetadata = storedResponse.status === 404
+  if (!storedResponse.ok && !useMetadata) return
+
+  let users: PushUser[] = []
+  if (audience.staff || useMetadata) {
+    const response = await adminFetch('/auth/v1/admin/users?per_page=500')
+    if (!response.ok) return
+    users = ((await response.json()) as { users?: PushUser[] }).users ?? []
+  }
+
+  let allowedIds: Set<string> | null = null
+  if (audience.staff) {
+    allowedIds = new Set(
+      users
+        .filter((user) => user.app_metadata?.role === 'admin' || user.app_metadata?.role === 'manager')
+        .map((user) => user.id),
+    )
+  } else if (audience.userIds) {
+    allowedIds = new Set(audience.userIds)
+  }
+
+  let stored: Array<{ user_id: string; endpoint: string; keys: { p256dh?: string; auth?: string } }>
+  if (useMetadata) {
+    stored = users.flatMap((user) => pushSubscriptionsFromMetadata(user).map((subscription) => ({
+      user_id: user.id,
+      endpoint: subscription.endpoint,
+      keys: subscription.keys,
+    })))
+  } else {
+    stored = await storedResponse.json() as typeof stored
+  }
 
   type PushTarget = { userId: string; endpoint: string; keys: { p256dh: string; auth: string } }
   const subscriptions: PushTarget[] = []
-  for (const user of payload.users ?? []) {
-    if (userIds && !userIds.has(user.id)) continue
-    if (audience.staff && user.app_metadata?.role !== 'admin' && user.app_metadata?.role !== 'manager') continue
-    const stored = user.user_metadata?.pushSubscriptions
-    if (!Array.isArray(stored)) continue
-    for (const entry of stored) {
-      const candidate = entry as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }
-      const endpoint = String(candidate?.endpoint ?? '')
-      const p256dh = String(candidate?.keys?.p256dh ?? '')
-      const auth = String(candidate?.keys?.auth ?? '')
-      if (endpoint && p256dh && auth) subscriptions.push({ userId: user.id, endpoint, keys: { p256dh, auth } })
+  for (const row of stored) {
+    if (allowedIds && !allowedIds.has(row.user_id)) continue
+    const endpoint = String(row.endpoint ?? '')
+    const p256dh = String(row.keys?.p256dh ?? '')
+    const auth = String(row.keys?.auth ?? '')
+    if (isValidPushEndpoint(endpoint) && p256dh && auth) {
+      subscriptions.push({ userId: row.user_id, endpoint, keys: { p256dh, auth } })
     }
   }
   if (!subscriptions.length) return
@@ -510,17 +787,26 @@ export async function sendPush(
     console.error('Push delivery failed:', statusCode ?? 'unknown error')
   })
 
-  await Promise.allSettled([...expiredByUser.entries()].map(async ([userId, endpoints]) => {
-    const lookup = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(userId)}`)
-    if (!lookup.ok) return
-    const target = await lookup.json() as PushUser
-    const stored = target.user_metadata?.pushSubscriptions
-    if (!Array.isArray(stored)) return
-    const next = stored.filter((entry) => !endpoints.has(String((entry as { endpoint?: unknown })?.endpoint ?? '')))
-    if (next.length === stored.length) return
-    await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ user_metadata: { ...target.user_metadata, pushSubscriptions: next } }),
-    })
-  }))
+  if (!expiredByUser.size) return
+
+  if (useMetadata) {
+    await Promise.allSettled([...expiredByUser.entries()].map(async ([userId, endpoints]) => {
+      const user = users.find((item) => item.id === userId)
+      if (!user) return
+      const next = pushSubscriptionsFromMetadata(user)
+        .filter((subscription) => !endpoints.has(subscription.endpoint))
+        .map((subscription) => ({ ...subscription, createdAt: new Date().toISOString() }))
+      await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ user_metadata: { ...user.user_metadata, pushSubscriptions: next } }),
+      })
+    }))
+    return
+  }
+
+  const expired = [...expiredByUser.values()].flatMap((endpoints) => [...endpoints])
+  await Promise.allSettled(expired.map((endpoint) => dbFetch(
+    `/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
+    { method: 'DELETE', headers: { Prefer: 'return=minimal' } },
+  )))
 }

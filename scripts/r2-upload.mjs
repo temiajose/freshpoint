@@ -55,6 +55,7 @@ for (let index = 0; index < args.length; index += 2) {
     Key: objectKey.replace(/^\/+/, ''),
     Body: body,
     ContentType: mimeTypes[extname(localPath).toLowerCase()] ?? 'application/octet-stream',
+    CacheControl: 'public, max-age=86400',
   }))
   console.log(`uploaded ${localPath} -> ${objectKey}`)
 }

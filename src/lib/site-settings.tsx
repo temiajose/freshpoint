@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { invalidateCachedApi } from './cache'
 import {
   SiteSettingsContext, defaultSiteSettings, mergeSiteSettings,
   type SiteSettings,
@@ -40,7 +41,7 @@ export function SiteSettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
-    fetch('/api/site-settings', { cache: 'no-store' })
+    fetch('/api/site-settings')
       .then((response) => response.ok ? response.json() : null)
       .then((remote: unknown) => {
         if (active && remote && typeof remote === 'object') {
@@ -65,6 +66,7 @@ export function SiteSettingsProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify(next),
       })
       if (!response.ok) throw new Error('Save failed')
+      void invalidateCachedApi('/api/site-settings')
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       } catch {

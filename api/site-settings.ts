@@ -9,9 +9,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
     if (req.method === 'GET') {
       const response = await adminFetch(OBJECT_PATH, { headers: { Accept: 'application/json' } })
-      if (response.status === 404) return send(res, 200, null)
+      if (response.status === 404) {
+        res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=300')
+        return send(res, 200, null)
+      }
       if (!response.ok) throw new Error('Website content lookup failed')
-      return send(res, 200, await response.json())
+      const content = await response.json()
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=300')
+      return send(res, 200, content)
     }
 
     if (req.method === 'PUT') {

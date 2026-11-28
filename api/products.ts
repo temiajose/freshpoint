@@ -66,6 +66,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const response = await dbFetch('/products?select=id,name,category,price,unit,emoji,tone,stock,image,is_active&order=created_at.asc')
       if (!response.ok) throw new Error('Product catalogue lookup failed')
       const rows = await response.json() as ProductRow[]
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=300')
       return send(res, 200, rows.map(mapProduct))
     }
 

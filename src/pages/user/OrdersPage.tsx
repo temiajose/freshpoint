@@ -11,10 +11,22 @@ export function OrdersPage() {
   const { orders, trackEvent } = useData()
   const { settings } = useSiteSettings()
   const copy = settings.interface.app.orders
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const focusedOrder = params.get('order')
   const [openedId, setOpenedId] = useState('')
-  const selectedId = focusedOrder || openedId
+  const selectedId = openedId || focusedOrder
+
+  function clearFocusedOrder() {
+    if (!params.has('order')) return
+    const next = new URLSearchParams(params)
+    next.delete('order')
+    setParams(next, { replace: true })
+  }
+
+  function openOrder(orderId: string) {
+    clearFocusedOrder()
+    setOpenedId(orderId)
+  }
 
   const sorted = [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const selected = selectedId ? sorted.find((order) => order.id === selectedId) ?? null : null
@@ -38,7 +50,7 @@ export function OrdersPage() {
 
   function closeOrder() {
     setOpenedId('')
-    if (focusedOrder) window.history.replaceState(null, '', '/app/orders')
+    clearFocusedOrder()
   }
 
   useSheetDismiss(Boolean(selected), closeOrder)
@@ -61,7 +73,7 @@ export function OrdersPage() {
               data-order-id={order.id}
               key={order.id}
             >
-              <button type="button" className="order-row__open" onClick={() => setOpenedId(order.id)} aria-label={`Open order ${order.id}`}>
+              <button type="button" className="order-row__open" onClick={() => openOrder(order.id)} aria-label={`Open order ${order.id}`}>
                 <span className="order-row__main">
                   <strong>{order.id}</strong>
                   <small>{formatDate(order.createdAt)}</small>

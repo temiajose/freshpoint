@@ -1,6 +1,6 @@
 import {
-  InputError, adminFetch, assertConfigured, dbFetch, hashCode,
-  readJson, send, sendPasswordChangedEmail, type ApiRequest, type ApiResponse,
+  InputError, adminFetch, assertConfigured, checkOtpRate, clearOtpRate, hashCode,
+  readJson, send, sendPasswordChangedEmail, verifyCodeRecord, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
 type Reset = {
@@ -28,24 +28,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
     if (password.length < 8) throw new InputError('Use a password of at least 8 characters.')
 
-    const recordResponse = await dbFetch(
-      `/password_resets?email=eq.${encodeURIComponent(email)}&select=*`,
-    )
-    if (!recordResponse.ok) throw new Error('Reset lookup failed')
-    const record = (await recordResponse.json() as Reset[])[0]
-
-    if (!record || record.attempts >= 5 || new Date(record.expires_at).getTime() < Date.now()) {
-      throw new InputError(INVALID)
+    const rate = await checkOtpRate(req, 'reset-password', email)
+    if (!rate.allowed) {
+      return send(res, 429, { error: 'Too many attempts. Please try again shortly.', retryAfter: rate.retryAfter })
     }
 
-    if (hashCode(code) !== record.code_hash) {
-      await dbFetch(`/password_resets?email=eq.${encodeURIComponent(email)}`, {
-        method: 'PATCH',
-        headers: { Prefer: 'return=minimal' },
-        body: JSON.stringify({ attempts: record.attempts + 1 }),
-      })
-      throw new InputError(INVALID)
-    }
+    const verified = await verifyCodeRecord<Reset>('password_resets', email, hashCode(code))
+    if (!verified.valid || !verified.record) throw new InputError(INVALID)
+    const record = verified.record
 
     const updateResponse = await adminFetch(`/auth/v1/admin/users/${record.user_id}`, {
       method: 'PUT',
@@ -62,10 +52,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       console.error('Password changed email failed:', emailError)
     }
 
-    await dbFetch(`/password_resets?email=eq.${encodeURIComponent(email)}`, {
-      method: 'DELETE',
-      headers: { Prefer: 'return=minimal' },
-    })
+    await clearOtpRate('reset-password', email)
 
     return send(res, 200, { ok: true })
   } catch (error) {

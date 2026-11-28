@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
+import { invalidateCachedApi } from './cache'
 import { useAuth } from './auth-context'
 import { DataContext, type DataContextValue, type StoredData, type TrackEventInput } from './data-store'
 import { isStaff } from './roles'
@@ -95,6 +97,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const { session, user } = useAuth()
   const token = session?.access_token
   const staff = isStaff(user)
+  const { pathname } = useLocation()
+  const adminRoute = pathname === '/admin' || pathname.startsWith('/admin/')
   const [data, setData] = useState<DataState>(() => ({
     products: [],
     orders: [],
@@ -132,7 +136,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } catch {
       // Session storage may be unavailable; fall back to one event per mount.
     }
-    if (seen) return
+    if (!pendingLogin && seen) return
     trackEvent({
       action: pendingLogin ? 'session.login' : 'session.open',
       targetType: 'session',
@@ -142,7 +146,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
-    fetch('/api/products', { cache: 'no-store' })
+    fetch('/api/products')
       .then((response) => response.ok ? response.json() : null)
       .then((rows: unknown) => {
         if (!active || !Array.isArray(rows)) return
@@ -168,71 +172,39 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setData((current) => ({ ...current, orders, ordersToken: token ?? '' }))
   }
 
-  async function refreshNotifications() {
-    if (!token || !user?.id) return
-    const response = await fetch('/api/orders?view=notifications', {
-      headers: authHeaders(token),
-      cache: 'no-store',
-    })
-    if (!response.ok) await fail(response, 'We could not load notifications. Please try again.')
-    const rows = await response.json() as AppNotification[]
-    const reads = loadNotificationReads(user.id)
-    setData((current) => ({
-      ...current,
-      notifications: rows.map((item) => ({ ...item, read: reads.includes(item.id) })),
-      notificationsToken: token,
-      notificationReads: reads,
-    }))
-  }
-
-  async function refreshEvents() {
-    if (!token || user?.app_metadata?.role !== 'admin') return
-    const response = await fetch('/api/customers?view=events', { headers: authHeaders(token), cache: 'no-store' })
-    if (!response.ok) return
-    const rows = await response.json() as ActivityEvent[]
-    setData((current) => ({ ...current, events: rows, eventsToken: token }))
-  }
-
   useEffect(() => {
     if (!token || !user?.id) return
     let active = true
     const load = async () => {
+      if (document.visibilityState === 'hidden') return
       try {
-        const response = await fetch('/api/orders?view=notifications', { headers: authHeaders(token), cache: 'no-store' })
+        const response = await fetch('/api/orders?view=bootstrap', { headers: authHeaders(token) })
         if (!response.ok || !active) return
-        const rows = await response.json() as AppNotification[]
-        const reads = loadNotificationReads(user.id!)
+        const payload = await response.json() as { orders: Order[]; notifications: AppNotification[] }
         if (!active) return
+        const reads = loadNotificationReads(user.id!)
         setData((current) => ({
           ...current,
-          notifications: rows.map((item) => ({ ...item, read: reads.includes(item.id) })),
+          orders: payload.orders,
+          ordersToken: token,
+          notifications: payload.notifications.map((item) => ({ ...item, read: reads.includes(item.id) })),
           notificationsToken: token,
           notificationReads: reads,
         }))
       } catch {
-        // Notifications are non-critical; the next poll will retry.
+        // Orders and notifications are non-critical; the next poll will retry.
       }
     }
+    const onVisible = () => { if (document.visibilityState === 'visible') void load() }
     void load()
     const timer = window.setInterval(() => { void load() }, NOTIFICATION_POLL_MS)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       active = false
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [token, user?.id])
-
-  useEffect(() => {
-    if (!token) return
-    let active = true
-    fetch('/api/orders', { headers: authHeaders(token), cache: 'no-store' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((rows: unknown) => {
-        if (!active || !Array.isArray(rows)) return
-        setData((current) => ({ ...current, orders: rows as Order[], ordersToken: token }))
-      })
-      .catch(() => undefined)
-    return () => { active = false }
-  }, [token])
 
   useEffect(() => {
     if (!token || !staff) return
@@ -248,26 +220,41 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [token, staff])
 
   useEffect(() => {
-    if (!token || user?.app_metadata?.role !== 'admin') return
+    if (!token || user?.app_metadata?.role !== 'admin' || !adminRoute) return
     let active = true
     const load = async () => {
+      if (document.visibilityState === 'hidden') return
       try {
-        const response = await fetch('/api/customers?view=events', { headers: authHeaders(token), cache: 'no-store' })
-        if (!response.ok || !active) return
-        const rows = await response.json() as ActivityEvent[]
+        const rows: ActivityEvent[] = []
+        let offset = 0
+        while (active) {
+          const response = await fetch(`/api/customers?view=events&limit=1000&offset=${offset}`, {
+            headers: authHeaders(token),
+            cache: 'no-store',
+          })
+          if (!response.ok || !active) return
+          const page = await response.json() as ActivityEvent[]
+          rows.push(...page)
+          if (page.length < 1000) break
+          offset += 1000
+          if (offset > 20000) break
+        }
         if (!active) return
         setData((current) => ({ ...current, events: rows, eventsToken: token }))
       } catch {
         // Activity is non-critical; the next poll will retry.
       }
     }
+    const onVisible = () => { if (document.visibilityState === 'visible') void load() }
     void load()
     const timer = window.setInterval(() => { void load() }, ACTIVITY_POLL_MS)
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       active = false
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [token, user?.app_metadata?.role])
+  }, [token, user?.app_metadata?.role, adminRoute])
 
   useEffect(() => {
     try {
@@ -393,6 +380,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(product),
     })
     if (!response.ok) await fail(response, 'We could not save the product. Please try again.')
+    void invalidateCachedApi('/api/products')
     const payload = await response.json() as { product: Product }
     const saved = payload.product
     setData((current) => {
@@ -409,6 +397,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       headers: authHeaders(token),
     })
     if (!response.ok) await fail(response, 'We could not delete the product. Please try again.')
+    void invalidateCachedApi('/api/products')
     setData((current) => ({
       ...current,
       products: current.products.filter((item) => item.id !== productId),
@@ -458,8 +447,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setCustomerRole,
     saveCustomer,
     refreshOrders,
-    refreshNotifications,
-    refreshEvents,
     trackEvent,
     markNotificationRead,
     markAllNotificationsRead,

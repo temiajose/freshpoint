@@ -1,9 +1,7 @@
 import {
-  InputError, assertConfigured, dbFetch, hashCode, newCode, codeExpiry,
-  readJson, send, sendConfirmationEmail, type ApiRequest, type ApiResponse,
+  InputError, assertConfigured, checkOtpRate, hashCode, newCode, codeExpiry,
+  readJson, refreshConfirmationCode, send, sendConfirmationEmail, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
-
-type Confirmation = { full_name: string; attempts: number; created_at: string }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' })
@@ -14,28 +12,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const email = String(body.email ?? '').trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new InputError('Enter a valid email address.')
 
-    const recordResponse = await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(email)}&select=full_name,attempts,created_at`)
-    if (!recordResponse.ok) throw new Error('Confirmation lookup failed')
-    const record = (await recordResponse.json() as Confirmation[])[0]
-    if (!record) throw new InputError('Start signup again to receive a new code.')
-
-    const age = Date.now() - new Date(record.created_at).getTime()
-    if (age < 30_000) return send(res, 200, { ok: true, throttled: true })
+    const rate = await checkOtpRate(req, 'resend-code', email)
+    if (!rate.allowed) {
+      return send(res, 429, { error: 'Too many requests. Please try again shortly.', retryAfter: rate.retryAfter })
+    }
 
     const code = newCode()
-    const updateResponse = await dbFetch(`/email_confirmations?email=eq.${encodeURIComponent(email)}`, {
-      method: 'PATCH',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({
-        code_hash: hashCode(code),
-        attempts: Math.min(record.attempts, 2),
-        expires_at: codeExpiry(),
-        created_at: new Date().toISOString(),
-      }),
-    })
-    if (!updateResponse.ok) throw new Error('Could not refresh code')
+    const refreshed = await refreshConfirmationCode(email, hashCode(code), codeExpiry())
+    if (refreshed.throttled) return send(res, 200, { ok: true, throttled: true })
 
-    await sendConfirmationEmail(email, record.full_name, code)
+    await sendConfirmationEmail(email, refreshed.fullName, code)
     return send(res, 200, { ok: true })
   } catch (error) {
     if (error instanceof InputError) return send(res, 400, { error: error.message })

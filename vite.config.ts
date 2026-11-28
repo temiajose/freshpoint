@@ -10,10 +10,17 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.js',
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,jpeg,webp,ico}'],
+        // Precache the app shell only; lazy routes and images are cached on use.
+        globPatterns: [
+          'index.html',
+          'assets/index-*.js',
+          'assets/vendor-*.js',
+          'assets/rolldown-runtime-*.js',
+          'assets/index-*.css',
+        ],
       },
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'logo.png', 'logo-light.png', 'icons/icon-192.png', 'icons/icon-512.png'],
+      includeAssets: ['favicon.png', 'icons/icon-192.png'],
       manifest: {
         name: 'FreshPoint — Your Everyday Fresh Market',
         short_name: 'FreshPoint',
@@ -39,4 +46,13 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor'
+        },
+      },
+    },
+  },
 })

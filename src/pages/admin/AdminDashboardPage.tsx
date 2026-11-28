@@ -52,12 +52,16 @@ function actorKey(event: ActivityEvent) {
   return event.actorId || event.actorEmail || 'unknown'
 }
 
+function actorSet(rows: ActivityEvent[]) {
+  return new Set(rows.map(actorKey).filter((key) => key !== 'unknown'))
+}
+
 function uniqueActors(rows: ActivityEvent[]) {
-  return new Set(rows.map(actorKey).filter((key) => key !== 'unknown')).size
+  return actorSet(rows).size
 }
 
 function percent(numerator: number, denominator: number) {
-  return denominator ? `${Math.round((numerator / denominator) * 100)}%` : '0%'
+  return denominator ? `${Math.min(100, Math.round((numerator / denominator) * 100))}%` : '0%'
 }
 
 function shortDate(value: string) {
@@ -68,19 +72,20 @@ export function AdminDashboardPage() {
   const { orders, products, customers, events } = useData()
 
   const activity = [...events].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const shopper = activity.filter((event) => event.actorRole === 'customer')
   const days = lastDayKeys(7)
-  const recentActivity = activity.filter((event) => days.includes(dayKey(event.createdAt)))
-  const rowsFor = (actions: string[], rows = activity) => rows.filter((event) => actions.includes(event.action))
-  const countFor = (actions: string[], rows = activity) => rowsFor(actions, rows).length
+  const recentActivity = shopper.filter((event) => days.includes(dayKey(event.createdAt)))
+  const rowsFor = (actions: string[], rows = shopper) => rows.filter((event) => actions.includes(event.action))
+  const countFor = (actions: string[], rows = shopper) => rowsFor(actions, rows).length
 
-  const sessions = rowsFor(['session.open', 'session.login', 'user.signup'])
-  const catalogue = activity.filter((event) => event.action.startsWith('catalogue.'))
-  const basketAdds = rowsFor(['catalogue.add', 'catalogue.increase'])
-  const searches = rowsFor(['catalogue.search'])
-  const checkouts = rowsFor(['checkout.start'])
-  const placedOrders = rowsFor(['order.created'])
-  const notificationOptIns = rowsFor(['notification.enable'])
-  const supportContacts = rowsFor(['support.contact'])
+  const sessions = rowsFor(['session.open', 'session.login', 'user.signup'], shopper)
+  const catalogue = shopper.filter((event) => event.action.startsWith('catalogue.'))
+  const basketAdds = rowsFor(['catalogue.add', 'catalogue.increase'], shopper)
+  const searches = rowsFor(['catalogue.search'], shopper)
+  const checkouts = rowsFor(['checkout.start'], shopper)
+  const placedOrders = rowsFor(['order.created'], shopper)
+  const notificationOptIns = rowsFor(['notification.enable'], shopper)
+  const supportContacts = rowsFor(['support.contact'], shopper)
 
   const funnel = [
     { label: 'App sessions', rows: sessions },
@@ -88,16 +93,22 @@ export function AdminDashboardPage() {
     { label: 'Added to basket', rows: basketAdds },
     { label: 'Checkout started', rows: checkouts },
     { label: 'Order placed', rows: placedOrders },
-  ].map((step, index, all) => ({
-    label: step.label,
-    users: uniqueActors(step.rows),
-    events: step.rows.length,
-    conversion: index === 0 ? '100%' : percent(uniqueActors(step.rows), uniqueActors(all[index - 1].rows)),
-  }))
+  ].map((step, index, all) => {
+    const current = actorSet(step.rows)
+    if (index === 0) return { label: step.label, users: current.size, events: step.rows.length, conversion: '100%' }
+    const prior = actorSet(all[index - 1].rows)
+    const retained = [...current].filter((key) => prior.has(key)).length
+    return {
+      label: step.label,
+      users: current.size,
+      events: step.rows.length,
+      conversion: percent(retained, prior.size),
+    }
+  })
 
   const behaviourRows = [
     { label: 'Active accounts (7 days)', value: String(uniqueActors(recentActivity)), detail: 'Distinct accounts with activity' },
-    { label: 'Behaviour events', value: String(activity.length), detail: 'Recorded across all accounts' },
+    { label: 'Behaviour events', value: String(shopper.length), detail: 'Recorded across shopper accounts' },
     { label: 'Catalogue searches', value: String(searches.length), detail: `${uniqueActors(searches)} shoppers searched` },
     { label: 'Search-to-basket', value: percent(uniqueActors(basketAdds), uniqueActors(searches)), detail: 'Searched shoppers who added an item' },
     { label: 'Checkout starts', value: String(checkouts.length), detail: `${uniqueActors(checkouts)} shoppers` },
@@ -111,7 +122,7 @@ export function AdminDashboardPage() {
   ]
 
   const dailyBehaviour = [...days].reverse().map((date) => {
-    const rows = activity.filter((event) => dayKey(event.createdAt) === date)
+    const rows = shopper.filter((event) => dayKey(event.createdAt) === date)
     return {
       date,
       sessions: countFor(['session.open', 'session.login', 'user.signup'], rows),
@@ -152,7 +163,7 @@ export function AdminDashboardPage() {
   const topActiveUsers = [...userGroups.values()].sort((a, b) => b.count - a.count).slice(0, 8)
 
   const interestGroups = new Map<string, { label: string; kind: string; count: number; results: number }>()
-  for (const event of activity.filter((item) => item.action === 'catalogue.search' || item.action === 'catalogue.filter')) {
+  for (const event of shopper.filter((item) => item.action === 'catalogue.search' || item.action === 'catalogue.filter')) {
     const label = event.targetId || String(event.details.term ?? '')
     if (!label) continue
     const key = `${event.action}:${label.toLowerCase()}`

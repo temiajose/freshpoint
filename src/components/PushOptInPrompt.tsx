@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useAuth } from '../lib/auth-context'
 import { useData } from '../lib/data-store'
 import { usePushNotifications } from '../lib/use-push-notifications'
-import { useSheetDismiss } from '../lib/use-sheet-dismiss'
+import { useOtherSheetsOpen, useSheetDismiss } from '../lib/use-sheet-dismiss'
 import { SheetCloseButton } from './SheetCloseButton'
 
 export function PushOptInPrompt() {
@@ -47,8 +47,9 @@ export function PushOptInPrompt() {
     }
   }
 
-  const open = Boolean(user) && !enabled && !dismissed
-  useSheetDismiss(open, () => dismiss('escape'))
+  const otherSheetOpen = useOtherSheetsOpen()
+  const open = Boolean(user) && !enabled && !dismissed && !otherSheetOpen
+  useSheetDismiss(open, () => dismiss('escape'), { track: false })
 
   if (!open) return null
 

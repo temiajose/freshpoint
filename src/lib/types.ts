@@ -67,6 +67,8 @@ export type Customer = {
   username: string
   phone: string
   address?: string
+  /** Cloudflare R2 object key for the customer's profile photo. */
+  photo?: string | null
   email: string
   joinedAt: string
   role?: Role

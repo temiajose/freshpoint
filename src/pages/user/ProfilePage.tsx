@@ -1,16 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PhoneField } from '../../components/PhoneField'
 import { SheetCloseButton } from '../../components/SheetCloseButton'
+import { responseError } from '../../lib/api-error'
+import { imageUrl } from '../../lib/assets'
 import { useAuth } from '../../lib/auth-context'
 import { countries, defaultCountry, formatNationalNumber, isValidNationalNumber, toE164 } from '../../lib/countries'
 import { useData } from '../../lib/data-store'
 import { formatMoney, initials } from '../../lib/format'
+import { prepareImage } from '../../lib/resize-image'
 import { useSiteSettings } from '../../lib/site-content'
 import { useSheetDismiss } from '../../lib/use-sheet-dismiss'
 import { supabase } from '../../lib/supabase'
 
-type ProfileModal = 'details' | 'password' | 'support' | null
+type ProfileModal = 'details' | 'password' | 'support' | 'photo' | null
 
 function splitPhone(value: string) {
   const digits = value.replace(/\D/g, '')
@@ -33,6 +36,7 @@ export function ProfilePage() {
   const email = user?.email || common.notApplicable
   const phone = user?.phone || common.notApplicable
   const savedAddress = String(user?.user_metadata?.address ?? '').trim()
+  const photoUrl = imageUrl(String(user?.user_metadata?.avatar ?? ''))
   const paidOrders = orders.filter((order) => order.status !== 'Cancelled')
   const itemsOrdered = paidOrders.reduce((total, order) => total + order.items.reduce((sum, item) => sum + item.quantity, 0), 0)
   const amountPaid = paidOrders.reduce((total, order) => total + order.total, 0)
@@ -53,6 +57,11 @@ export function ProfilePage() {
   const [passwordError, setPasswordError] = useState('')
   const [passwordSuccess, setPasswordSuccess] = useState('')
   const [changingPassword, setChangingPassword] = useState(false)
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [photoError, setPhotoError] = useState('')
+  const [photoSaved, setPhotoSaved] = useState('')
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const photoInputRef = useRef<HTMLInputElement>(null)
   const [modal, setModal] = useState<ProfileModal>(null)
 
   const modalTitle = modal === 'details'
@@ -61,7 +70,9 @@ export function ProfilePage() {
       ? copy.passwordTitle
       : modal === 'support'
         ? copy.contactSupport
-        : ''
+        : modal === 'photo'
+          ? copy.photoTitle
+          : ''
   const whatsappNumber = settings.contact.whatsapp || settings.contact.phone || ''
   const whatsappDigits = whatsappNumber.replace(/\D/g, '')
   const whatsappUrl = whatsappDigits ? `https://wa.me/${whatsappDigits}` : ''
@@ -94,6 +105,12 @@ export function ProfilePage() {
       setConfirmPassword('')
       setPasswordError('')
       setPasswordSuccess('')
+    }
+    if (next === 'photo') {
+      setPhotoFile(null)
+      setPhotoError('')
+      setPhotoSaved('')
+      if (photoInputRef.current) photoInputRef.current.value = ''
     }
     setModal(next)
   }
@@ -131,8 +148,7 @@ export function ProfilePage() {
         },
         body: JSON.stringify({ fullName: nextName, username: nextHandle, phone: fullPhone, address: nextAddress }),
       })
-      const data = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(data.error || copy.detailsError)
+      if (!response.ok) throw await responseError(response, copy.detailsError)
       await supabase.auth.refreshSession()
       setName(nextName)
       setHandle(nextHandle)
@@ -148,6 +164,58 @@ export function ProfilePage() {
       setDetailsError(caught instanceof Error ? caught.message : copy.detailsError)
     } finally {
       setSavingDetails(false)
+    }
+  }
+
+  async function handlePhotoUpload(event: FormEvent) {
+    event.preventDefault()
+    if (!photoFile) {
+      setPhotoError(copy.photoError)
+      return
+    }
+    setPhotoError('')
+    setPhotoSaved('')
+    setUploadingPhoto(true)
+    try {
+      const prepared = await prepareImage(photoFile, 512)
+      const token = session?.access_token
+      const response = await fetch('/api/customers?view=photo', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': prepared.type,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: prepared.blob,
+      })
+      if (!response.ok) throw await responseError(response, copy.photoUploadError)
+      await supabase.auth.refreshSession()
+      setPhotoFile(null)
+      if (photoInputRef.current) photoInputRef.current.value = ''
+      setPhotoSaved(copy.photoSaved)
+    } catch (caught) {
+      setPhotoError(caught instanceof Error ? caught.message : copy.photoError)
+    } finally {
+      setUploadingPhoto(false)
+    }
+  }
+
+  async function handlePhotoRemove() {
+    setPhotoError('')
+    setPhotoSaved('')
+    setUploadingPhoto(true)
+    try {
+      const token = session?.access_token
+      const response = await fetch('/api/customers?view=photo', {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      if (!response.ok) throw await responseError(response, copy.photoUploadError)
+      await supabase.auth.refreshSession()
+      setPhotoSaved(copy.photoRemoved)
+    } catch (caught) {
+      setPhotoError(caught instanceof Error ? caught.message : copy.photoError)
+    } finally {
+      setUploadingPhoto(false)
     }
   }
 
@@ -174,12 +242,10 @@ export function ProfilePage() {
 
   return (
     <div className="app-page app-page--profile">
-      <header className="app-page__head">
-        <div><p className="eyebrow">{copy.eyebrow}</p><h1>{copy.heading}</h1></div>
-      </header>
-
       <section className="profile-hero">
-        <span className="profile-avatar">{initials(fullName)}</span>
+        <button className="profile-avatar profile-avatar--button" type="button" onClick={() => openModal('photo')} aria-label={copy.photoTitle}>
+          {photoUrl ? <img src={photoUrl} alt="" /> : initials(fullName)}
+        </button>
         <div><h2>{fullName}</h2><p>@{username}</p></div>
       </section>
 
@@ -202,6 +268,10 @@ export function ProfilePage() {
       </section>
 
       <div className="link-list profile-links">
+        <button className="link-row" type="button" onClick={() => openModal('photo')}>
+          <span>{copy.photoTitle}<small>{copy.photoHint}</small></span>
+          <span className="link-row__chevron" aria-hidden="true">›</span>
+        </button>
         <button className="link-row" type="button" onClick={() => openModal('details')}>
           <span>{copy.accountDetails}<small>{copy.readOnlyHint}</small></span>
           <span className="link-row__chevron" aria-hidden="true">›</span>
@@ -234,6 +304,39 @@ export function ProfilePage() {
               </div>
               <SheetCloseButton label={`Close ${modalTitle}`} onClick={closeModal} />
             </div>
+
+            {modal === 'photo' ? (
+              <form className="profile-form" onSubmit={(event) => void handlePhotoUpload(event)} noValidate>
+                <div className="profile-photo-preview">
+                  {photoUrl ? <img src={photoUrl} alt="" /> : <span>{initials(fullName)}</span>}
+                </div>
+                <div className="field">
+                  <label htmlFor="profilePhotoFile">{copy.photoChoose}</label>
+                  <input
+                    id="profilePhotoFile"
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => {
+                      setPhotoFile(event.target.files?.[0] ?? null)
+                      setPhotoError('')
+                      setPhotoSaved('')
+                    }}
+                  />
+                </div>
+                <p className="section-hint">{copy.photoHint} {copy.photoFormatHint}</p>
+                {photoError ? <p className="field-error">{photoError}</p> : null}
+                {photoSaved ? <p className="profile-success">{photoSaved}</p> : null}
+                <button className="btn btn--primary btn--block btn--large" type="submit" disabled={uploadingPhoto || !photoFile}>
+                  {uploadingPhoto ? copy.photoUploading : copy.photoUpload}
+                </button>
+                {photoUrl ? (
+                  <button className="btn btn--outline btn--block" type="button" disabled={uploadingPhoto} onClick={() => void handlePhotoRemove()}>
+                    {copy.photoRemove}
+                  </button>
+                ) : null}
+              </form>
+            ) : null}
 
             {modal === 'details' ? (
               <form className="profile-form" onSubmit={(event) => void handleDetails(event)} noValidate>

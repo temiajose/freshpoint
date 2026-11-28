@@ -686,8 +686,6 @@ export function AdminWebsitePage() {
             <TextField label="Banner title" value={app.dashboard.bannerTitle} onChange={(value) => updateApp('dashboard', 'bannerTitle', value)} />
             <TextField label="Banner text" value={app.dashboard.bannerText} onChange={(value) => updateApp('dashboard', 'bannerText', value)} multiline />
             <TextField label="Banner button" value={app.dashboard.bannerCta} onChange={(value) => updateApp('dashboard', 'bannerCta', value)} />
-            <TextField label="Catalogue title" value={app.dashboard.catalogueTitle} onChange={(value) => updateApp('dashboard', 'catalogueTitle', value)} />
-            <TextField label="Catalogue text" value={app.dashboard.catalogueIntro} onChange={(value) => updateApp('dashboard', 'catalogueIntro', value)} multiline />
             <TextField label="Orders stat" value={app.dashboard.ordersPlaced} onChange={(value) => updateApp('dashboard', 'ordersPlaced', value)} />
             <TextField label="Basket stat" value={app.dashboard.itemsInBasket} onChange={(value) => updateApp('dashboard', 'itemsInBasket', value)} />
             <TextField label="Products stat" value={app.dashboard.productsAvailable} onChange={(value) => updateApp('dashboard', 'productsAvailable', value)} />
@@ -768,6 +766,17 @@ export function AdminWebsitePage() {
             <TextField label="Eyebrow" value={app.profile.eyebrow} onChange={(value) => updateApp('profile', 'eyebrow', value)} />
             <TextField label="Heading" value={app.profile.heading} onChange={(value) => updateApp('profile', 'heading', value)} />
             <TextField label="Details heading" value={app.profile.accountDetails} onChange={(value) => updateApp('profile', 'accountDetails', value)} />
+            <TextField label="Profile photo" value={app.profile.photoTitle} onChange={(value) => updateApp('profile', 'photoTitle', value)} />
+            <TextField label="Profile photo hint" value={app.profile.photoHint} onChange={(value) => updateApp('profile', 'photoHint', value)} />
+            <TextField label="Photo format hint" value={app.profile.photoFormatHint} onChange={(value) => updateApp('profile', 'photoFormatHint', value)} />
+            <TextField label="Choose photo label" value={app.profile.photoChoose} onChange={(value) => updateApp('profile', 'photoChoose', value)} />
+            <TextField label="Upload button" value={app.profile.photoUpload} onChange={(value) => updateApp('profile', 'photoUpload', value)} />
+            <TextField label="Uploading text" value={app.profile.photoUploading} onChange={(value) => updateApp('profile', 'photoUploading', value)} />
+            <TextField label="Remove photo button" value={app.profile.photoRemove} onChange={(value) => updateApp('profile', 'photoRemove', value)} />
+            <TextField label="Photo saved message" value={app.profile.photoSaved} onChange={(value) => updateApp('profile', 'photoSaved', value)} />
+            <TextField label="Photo removed message" value={app.profile.photoRemoved} onChange={(value) => updateApp('profile', 'photoRemoved', value)} />
+            <TextField label="Photo error" value={app.profile.photoError} onChange={(value) => updateApp('profile', 'photoError', value)} />
+            <TextField label="Photo upload error" value={app.profile.photoUploadError} onChange={(value) => updateApp('profile', 'photoUploadError', value)} />
             <TextField label="More heading" value={app.profile.more} onChange={(value) => updateApp('profile', 'more', value)} />
             <TextField label="My orders" value={app.profile.myOrders} onChange={(value) => updateApp('profile', 'myOrders', value)} />
             <TextField label="My orders hint" value={app.profile.myOrdersHint} onChange={(value) => updateApp('profile', 'myOrdersHint', value)} />

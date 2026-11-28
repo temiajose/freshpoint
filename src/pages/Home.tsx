@@ -12,6 +12,7 @@ export function Home() {
   const { settings } = useSiteSettings()
   const [heroPhotoLoaded, setHeroPhotoLoaded] = useState(false)
   const heroImage = imageUrl(settings.brand.heroPhotoKey, '/images/hero-market.jpg')
+  const heroWebp = settings.brand.heroPhotoKey ? heroImage.replace(/\.(jpe?g|png)$/i, '.webp') : ''
   const featured = products.filter((product) => product.active !== false).slice(0, 8)
 
   useLayoutEffect(() => {
@@ -54,13 +55,19 @@ export function Home() {
 
           <div className="hero__visual">
             <div className="hero__photo">
-              <img
-                className={`hero__photo-img${heroPhotoLoaded ? ' hero__photo-img--loaded' : ''}`}
-                src={heroImage}
-                alt={settings.brand.heroPhotoAlt}
-                onLoad={() => setHeroPhotoLoaded(true)}
-                onError={() => setHeroPhotoLoaded(false)}
-              />
+              <picture>
+                {heroWebp ? <source srcSet={heroWebp} type="image/webp" /> : null}
+                <img
+                  className={`hero__photo-img${heroPhotoLoaded ? ' hero__photo-img--loaded' : ''}`}
+                  src={heroImage}
+                  alt={settings.brand.heroPhotoAlt}
+                  fetchPriority="high"
+                  loading="eager"
+                  decoding="async"
+                  onLoad={() => setHeroPhotoLoaded(true)}
+                  onError={() => setHeroPhotoLoaded(false)}
+                />
+              </picture>
             </div>
             <div className="hero__float hero__float--top">
               <div><strong>{settings.hero.floatTopTitle}</strong><small>{settings.hero.floatTopSubtitle}</small></div>

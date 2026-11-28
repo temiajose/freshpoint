@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ProductImage } from './ProductImage'
 import { useData } from '../lib/data-store'
 import { formatMoney } from '../lib/format'
@@ -20,6 +20,14 @@ export function ProductCatalogue() {
     return matchesCategory && matchesQuery
   }), [visible, activeCategory, query])
 
+  const resultsRef = useRef(filtered.length)
+  const categoryRef = useRef(activeCategory)
+
+  useEffect(() => {
+    resultsRef.current = filtered.length
+    categoryRef.current = activeCategory
+  }, [filtered.length, activeCategory])
+
   useEffect(() => {
     const term = query.trim()
     if (term.length < 2) return
@@ -28,11 +36,11 @@ export function ProductCatalogue() {
         action: 'catalogue.search',
         targetType: 'search',
         targetId: term.slice(0, 120),
-        details: { results: filtered.length, category: activeCategory },
+        details: { results: resultsRef.current, category: categoryRef.current },
       })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [query, filtered.length, activeCategory, trackEvent])
+  }, [query, trackEvent])
 
   function increase(productId: string, quantity: number, stock: number, name: string) {
     if (quantity >= stock) return

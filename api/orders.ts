@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import {
   AuthError, ForbiddenError, InputError, dbFetch, readJson, recordAudit, requireStaff, requireUser,
-  roleFromUser, send, sendPush, type ApiRequest, type ApiResponse,
+  roleFromUser, send, sendPush, type ApiRequest, type ApiResponse, type AuthUser,
 } from '../server/freshpoint.js'
 
 type OrderRow = {
@@ -89,49 +89,46 @@ function mapOrder(row: OrderRow, items: ItemRow[] = []) {
   }
 }
 
-async function itemsForOrders(ids: string[]) {
-  if (!ids.length) return [] as ItemRow[]
-  const response = await dbFetch(`/order_items?select=${itemColumns}&order_id=in.(${ids.join(',')})&order=created_at.asc`)
-  if (!response.ok) throw new Error('Order items lookup failed')
-  return await response.json() as ItemRow[]
+async function loadOrders(user: AuthUser) {
+  const role = roleFromUser(user)
+  const filter = role === 'admin' || role === 'manager' ? '' : `&user_id=eq.${encodeURIComponent(user.id)}`
+  const response = await dbFetch(
+    `/orders?select=${orderColumns},order_items(${itemColumns})&order=created_at.desc&limit=200${filter}`,
+  )
+  if (!response.ok) throw new Error('Order lookup failed')
+  const rows = await response.json() as Array<OrderRow & { order_items?: ItemRow[] }>
+  return rows.map((row) => mapOrder(row, row.order_items ?? []))
+}
+
+async function loadNotifications(user: AuthUser) {
+  const role = roleFromUser(user)
+  const staff = role === 'admin' || role === 'manager'
+  const ownerFilter = staff ? '' : `&user_id=eq.${encodeURIComponent(user.id)}`
+  const ordersResponse = await dbFetch(`/orders?select=id${ownerFilter}&limit=200`)
+  if (!ordersResponse.ok) throw new Error('Order lookup failed')
+  const orderRows = await ordersResponse.json() as Array<{ id: string }>
+  const orderIds = new Set(orderRows.map((row) => row.id))
+
+  const audienceFilter = staff ? '' : `&details->>userId=eq.${encodeURIComponent(user.id)}`
+  const response = await dbFetch(
+    `/audit_logs?select=id,created_at,action,target_id,details&action=in.(order.created,order.status_change)${audienceFilter}&order=created_at.desc&limit=100`,
+  )
+  if (!response.ok) throw new Error('Notification lookup failed')
+  const rows = await response.json() as AuditRow[]
+  return rows.filter((row) => orderIds.has(row.target_id)).map(mapNotification)
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   try {
     if (req.method === 'GET') {
       const user = await requireUser(req)
-      const url = new URL(req.url ?? '', 'http://localhost')
-      if (url.searchParams.get('view') === 'notifications') {
-        const role = roleFromUser(user)
-        const staff = role === 'admin' || role === 'manager'
-        const ownerFilter = staff ? '' : `&user_id=eq.${encodeURIComponent(user.id)}`
-        const ordersResponse = await dbFetch(`/orders?select=id${ownerFilter}&limit=200`)
-        if (!ordersResponse.ok) throw new Error('Order lookup failed')
-        const orderRows = await ordersResponse.json() as Array<{ id: string }>
-        const orderIds = new Set(orderRows.map((row) => row.id))
-
-        const audienceFilter = staff ? '' : `&details->>userId=eq.${encodeURIComponent(user.id)}`
-        const response = await dbFetch(
-          `/audit_logs?select=id,created_at,action,target_id,details&action=in.(order.created,order.status_change)${audienceFilter}&order=created_at.desc&limit=100`,
-        )
-        if (!response.ok) throw new Error('Notification lookup failed')
-        const rows = await response.json() as AuditRow[]
-        return send(res, 200, rows.filter((row) => orderIds.has(row.target_id)).map(mapNotification))
+      const view = new URL(req.url ?? '', 'http://localhost').searchParams.get('view')
+      if (view === 'notifications') return send(res, 200, await loadNotifications(user))
+      if (view === 'bootstrap') {
+        const [orders, notifications] = await Promise.all([loadOrders(user), loadNotifications(user)])
+        return send(res, 200, { orders, notifications })
       }
-
-      const role = roleFromUser(user)
-      const filter = role === 'admin' || role === 'manager' ? '' : `&user_id=eq.${encodeURIComponent(user.id)}`
-      const response = await dbFetch(`/orders?select=${orderColumns}${filter}&order=created_at.desc&limit=200`)
-      if (!response.ok) throw new Error('Order lookup failed')
-      const rows = await response.json() as OrderRow[]
-      const items = await itemsForOrders(rows.map((row) => row.id))
-      const grouped = new Map<string, ItemRow[]>()
-      for (const item of items) {
-        const group = grouped.get(item.order_id) ?? []
-        group.push(item)
-        grouped.set(item.order_id, group)
-      }
-      return send(res, 200, rows.map((row) => mapOrder(row, grouped.get(row.id))))
+      return send(res, 200, await loadOrders(user))
     }
 
     if (req.method === 'POST') {

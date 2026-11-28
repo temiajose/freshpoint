@@ -48,8 +48,6 @@ export type SiteAppInterface = {
     bannerTitle: string
     bannerText: string
     bannerCta: string
-    catalogueTitle: string
-    catalogueIntro: string
     ordersPlaced: string
     itemsInBasket: string
     productsAvailable: string
@@ -122,6 +120,17 @@ export type SiteAppInterface = {
     eyebrow: string
     heading: string
     accountDetails: string
+    photoTitle: string
+    photoHint: string
+    photoFormatHint: string
+    photoChoose: string
+    photoUpload: string
+    photoUploading: string
+    photoRemove: string
+    photoSaved: string
+    photoRemoved: string
+    photoError: string
+    photoUploadError: string
     more: string
     myOrders: string
     myOrdersHint: string

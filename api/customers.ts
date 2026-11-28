@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto'
+import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import {
-  AuthError, ForbiddenError, InputError, adminFetch, assertConfigured, clearLoginAttempts,
-  consumeLoginAttempt, dbFetch, listAuditLogs, loginIdentityKey, loginIpKey, publicFetch,
-  readJson, recordAudit, requireAdmin, requireStaff, requireUser, roleFromUser,
-  signInWithPassword, vapidPublicKeyForClient, send, type ApiRequest, type ApiResponse,
+  AuthError, ForbiddenError, InputError, adminFetch, assertAuthConfigured, clearLoginAttempts,
+  consumeLoginAttempt, dbFetch, isValidPushEndpoint, listAuditLogs, loginIdentityKey, loginIpKey,
+  pushSubscriptionsFromMetadata, readJson, readUploadedImage, recordAudit, requireAdmin, requireStaff,
+  requireUser, roleFromUser, signInWithPassword, vapidPublicKeyForClient, send,
+  type AuthUser, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
+import { r2Config, r2Url } from '../server/r2.js'
 
 type ProfileRow = {
   id: string
@@ -78,20 +82,48 @@ function normalizeLoginInput(method: string, raw: string) {
   return ''
 }
 
+function normalizePhoneInput(raw: string, defaultDial = '+211') {
+  const digits = raw.replace(/\D/g, '')
+  if (!digits) return ''
+  const dialDigits = defaultDial.replace(/\D/g, '')
+  if (raw.trim().startsWith('+')) return `+${digits}`
+  if (digits.startsWith('0')) return `+${dialDigits}${digits.replace(/^0+/, '')}`
+  if (digits.startsWith(dialDigits)) return `+${digits}`
+  return `+${dialDigits}${digits}`
+}
+
+type SubscriptionRow = { endpoint: string; keys: { p256dh: string; auth: string } }
+
+async function loadPushSubscriptions(user: AuthUser): Promise<SubscriptionRow[]> {
+  const response = await dbFetch(`/push_subscriptions?select=endpoint,keys&user_id=eq.${encodeURIComponent(user.id)}`)
+  if (response.status === 404) return pushSubscriptionsFromMetadata(user)
+  if (!response.ok) throw new Error('Subscription lookup failed')
+  const rows = await response.json() as Array<{ endpoint: string; keys?: { p256dh?: string; auth?: string } }>
+  return rows.flatMap((row) => {
+    const p256dh = String(row.keys?.p256dh ?? '')
+    const auth = String(row.keys?.auth ?? '')
+    return isValidPushEndpoint(row.endpoint) && p256dh && auth
+      ? [{ endpoint: row.endpoint, keys: { p256dh, auth } }]
+      : []
+  })
+}
+
 async function resolveLoginRoute(method: string, normalized: string): Promise<LoginRoute | null> {
   if (method === 'email') return { identifier: normalized, usePhone: false, normalized }
   if (method === 'phone') {
-    const response = await publicFetch('/rpc/login_identifier_for_phone', {
+    const response = await dbFetch('/rpc/login_identifier_for_phone', {
       method: 'POST',
       body: JSON.stringify({ p_phone: normalized }),
     })
-    if (!response.ok) return null
-    const rows = await response.json() as Array<{ email?: string }>
-    const email = rows[0]?.email
-    return email ? { identifier: email, usePhone: false, normalized } : null
+    if (response.ok) {
+      const rows = await response.json() as Array<{ email?: string }>
+      const email = rows[0]?.email
+      if (email) return { identifier: email, usePhone: false, normalized }
+    }
+    return { identifier: normalized, usePhone: true, normalized }
   }
 
-  const response = await publicFetch('/rpc/login_identifier_for_username', {
+  const response = await dbFetch('/rpc/login_identifier_for_username', {
     method: 'POST',
     body: JSON.stringify({ p_username: normalized }),
   })
@@ -108,14 +140,71 @@ async function resolveLoginRoute(method: string, normalized: string): Promise<Lo
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const requestUrl = new URL(req.url ?? '', 'http://localhost')
+  const isPhotoView = requestUrl.searchParams.get('view') === 'photo'
+
   try {
-    const requestUrl = new URL(req.url ?? '', 'http://localhost')
     const isPushView = requestUrl.searchParams.get('view') === 'push'
     const isEventsView = requestUrl.searchParams.get('view') === 'events'
     const isLoginView = requestUrl.searchParams.get('view') === 'login'
 
+    if (isPhotoView) {
+      if (req.method !== 'PUT' && req.method !== 'POST' && req.method !== 'DELETE') {
+        return send(res, 405, { error: 'Method not allowed' })
+      }
+      const user = await requireUser(req)
+      const { client, bucket, publicBase } = r2Config()
+      const lookup = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(user.id)}`)
+      if (!lookup.ok) throw new Error('Account lookup failed')
+      const target = await lookup.json() as AuthUserRow
+      const previousKey = String(target.user_metadata?.avatar ?? '').trim()
+
+      async function saveAvatar(key: string | null) {
+        const metadata: Record<string, unknown> = { ...target.user_metadata }
+        // Auth metadata is merged, so an explicit empty value is needed to clear it.
+        metadata.avatar = key ?? ''
+        const response = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ user_metadata: metadata }),
+        })
+        if (!response.ok) throw new Error('Could not save your profile photo')
+      }
+
+      if (req.method === 'DELETE') {
+        await saveAvatar(null)
+        if (previousKey) {
+          await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: previousKey })).catch(() => undefined)
+        }
+        await recordAudit(user, 'profile.update', 'profile', user.id, { photo: false })
+        return send(res, 200, { ok: true, key: '', url: '' })
+      }
+
+      // The browser resizes and re-encodes the photo before sending it.
+      const { buffer, contentType, extension } = await readUploadedImage(req)
+      const key = `avatars/${user.id}/${randomUUID()}.${extension}`
+      await client.send(new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: contentType,
+        CacheControl: 'public, max-age=31536000, immutable',
+      }))
+
+      try {
+        await saveAvatar(key)
+      } catch (error) {
+        await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })).catch(() => undefined)
+        throw error
+      }
+      if (previousKey && previousKey !== key) {
+        await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: previousKey })).catch(() => undefined)
+      }
+      await recordAudit(user, 'profile.update', 'profile', user.id, { photo: true })
+      return send(res, 200, { ok: true, key, url: r2Url(publicBase, key) })
+    }
+
     if (isLoginView && req.method === 'POST') {
-      assertConfigured()
+      assertAuthConfigured()
       const body = await readJson(req)
       const surface = body.surface === 'admin' ? 'admin' : 'customer'
       const method = String(body.method ?? '').trim().toLowerCase()
@@ -130,9 +219,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (!normalized) throw new InputError('Enter valid sign-in details.')
 
       const identityKey = loginIdentityKey(surface, normalized)
+      const ipKey = loginIpKey(req)
       const rateChecks = await Promise.all([
         consumeLoginAttempt(identityKey, ACCOUNT_ATTEMPT_LIMIT, ATTEMPT_WINDOW_SECONDS, ATTEMPT_BLOCK_SECONDS),
-        consumeLoginAttempt(loginIpKey(req), IP_ATTEMPT_LIMIT, ATTEMPT_WINDOW_SECONDS, ATTEMPT_BLOCK_SECONDS),
+        consumeLoginAttempt(ipKey, IP_ATTEMPT_LIMIT, ATTEMPT_WINDOW_SECONDS, ATTEMPT_BLOCK_SECONDS),
       ])
       const limited = rateChecks.find((check) => !check.allowed)
       if (limited) {
@@ -143,13 +233,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const route = await resolveLoginRoute(method, normalized)
-      const session = route ? await signInWithPassword(route.identifier, password, route.usePhone) : null
+      const session = route
+        ? await signInWithPassword(route.identifier, password, route.usePhone)
+        : await signInWithPassword('no-such-account@freshpoint.invalid', password, false)
       if (!session) return send(res, 401, { error: 'The details you entered are incorrect.' })
       if (surface === 'admin' && roleFromUser(session.user) !== 'admin') {
         return send(res, 403, { error: 'This account cannot access the admin area.' })
       }
 
-      await clearLoginAttempts([identityKey])
+      await clearLoginAttempts([identityKey, ipKey])
       return send(res, 200, {
         access_token: session.access_token,
         refresh_token: session.refresh_token,
@@ -177,32 +269,60 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const keys = body.keys as { p256dh?: unknown; auth?: unknown } | undefined
       const p256dh = String(keys?.p256dh ?? '').trim()
       const auth = String(keys?.auth ?? '').trim()
-      if (req.method === 'POST' && (!endpoint.startsWith('https://') || !p256dh || !auth)) {
+
+      if (req.method === 'POST' && (!isValidPushEndpoint(endpoint) || !p256dh || !auth
+        || p256dh.length > 2048 || auth.length > 2048)) {
         throw new InputError('That notification subscription is not valid.')
       }
 
-      const lookup = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(user.id)}`)
-      if (!lookup.ok) throw new Error('Account lookup failed')
-      const target = await lookup.json() as AuthUserRow
-      const stored = Array.isArray(target.user_metadata?.pushSubscriptions)
-        ? target.user_metadata.pushSubscriptions as Array<Record<string, unknown>>
-        : []
+      const stored = await loadPushSubscriptions(user)
+      let next = stored.map((entry) => entry.endpoint)
 
-      let next: Array<Record<string, unknown>>
       if (req.method === 'DELETE') {
-        next = stored.filter((entry) => String(entry.endpoint ?? '') !== endpoint)
-      } else {
-        next = [
-          ...stored.filter((entry) => String(entry.endpoint ?? '') !== endpoint),
-          { endpoint, keys: { p256dh, auth }, createdAt: new Date().toISOString() },
-        ]
+        next = next.filter((value) => value !== endpoint)
+      } else if (!next.includes(endpoint)) {
+        if (next.length >= 5) throw new InputError('This account already has too many devices.')
+        next = [...next, endpoint]
       }
 
-      const metadata = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ user_metadata: { ...target.user_metadata, pushSubscriptions: next } }),
+      const clear = await dbFetch(`/push_subscriptions?user_id=eq.${encodeURIComponent(user.id)}`, {
+        method: 'DELETE',
+        headers: { Prefer: 'return=minimal' },
       })
-      if (!metadata.ok) throw new Error('Could not save the notification subscription')
+
+      if (clear.status === 404) {
+        const entries = next.map((value) => {
+          const existing = stored.find((entry) => entry.endpoint === value)
+          return {
+            endpoint: value,
+            keys: value === endpoint ? { p256dh, auth } : existing?.keys ?? {},
+            createdAt: new Date().toISOString(),
+          }
+        })
+        const metadata = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ user_metadata: { ...user.user_metadata, pushSubscriptions: entries } }),
+        })
+        if (!metadata.ok) throw new Error('Could not save the notification subscription')
+      } else {
+        if (!clear.ok) throw new Error('Could not update notification subscriptions')
+        if (next.length) {
+          const rows = next.map((value) => {
+            const existing = stored.find((entry) => entry.endpoint === value)
+            return {
+              user_id: user.id,
+              endpoint: value,
+              keys: value === endpoint ? { p256dh, auth } : existing?.keys ?? {},
+            }
+          })
+          const save = await dbFetch('/push_subscriptions', {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify(rows),
+          })
+          if (!save.ok) throw new Error('Could not save the notification subscription')
+        }
+      }
       return send(res, 200, { ok: true, count: next.length })
     }
 
@@ -210,17 +330,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const actor = await requireUser(req)
       const body = await readJson(req)
       const userId = String(body.userId ?? '').trim()
+      const isAdminEdit = Boolean(userId)
+      if (isAdminEdit && roleFromUser(actor) !== 'admin') throw new ForbiddenError('Admin access required.')
       const targetId = userId || actor.id
       const fullName = String(body.fullName ?? '').trim()
       const username = String(body.username ?? '').trim().toLowerCase()
       const email = String(body.email ?? '').trim().toLowerCase()
       const rawPhone = String(body.phone ?? '').trim()
-      const phoneDigits = rawPhone.replace(/\D/g, '')
-      const phone = phoneDigits ? `+${phoneDigits}` : ''
+      const phone = normalizePhoneInput(rawPhone)
       const address = String(body.address ?? '').trim()
 
       if (fullName.length < 2 || fullName.length > 80) throw new InputError('Enter a name between 2 and 80 characters.')
       if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new InputError('Use 3–20 letters, numbers or underscores for your username.')
+      if (email && !isAdminEdit) throw new ForbiddenError('Ask an administrator to change your email address.')
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new InputError('Enter a valid email address.')
       if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) throw new InputError('Enter a valid phone number.')
       if (address.length > 200) throw new InputError('Enter a shorter delivery address.')
@@ -240,8 +362,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const target = await lookup.json() as AuthUserRow
 
       let nextRole: string | undefined
-      if (userId) {
-        if (roleFromUser(actor) !== 'admin') throw new ForbiddenError('Admin access required.')
+      if (isAdminEdit) {
         if (body.role === 'manager' || body.role === 'customer') nextRole = body.role
         if (targetId === actor.id || target.app_metadata?.role === 'admin') nextRole = undefined
       }
@@ -249,15 +370,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const userMetadata: Record<string, unknown> = { ...target.user_metadata, full_name: fullName, username }
       if (email) userMetadata.email = email
       if (phone) userMetadata.phone = phone
+      else delete userMetadata.phone
       if (address) userMetadata.address = address
       else delete userMetadata.address
 
-      const authUpdate: Record<string, unknown> = { user_metadata: userMetadata }
+      const authUpdate: Record<string, unknown> = { user_metadata: userMetadata, phone: phone || null }
       if (email) {
         authUpdate.email = email
         authUpdate.email_confirm = true
       }
-      if (phone) authUpdate.phone = phone
       if (nextRole) authUpdate.app_metadata = { ...target.app_metadata, role: nextRole }
 
       const metadata = await adminFetch(`/auth/v1/admin/users/${encodeURIComponent(targetId)}`, {
@@ -271,9 +392,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         throw new Error('Could not update account details')
       }
 
-      const profileUpdate: Record<string, unknown> = { full_name: fullName, username, updated_at: new Date().toISOString() }
+      const profileUpdate: Record<string, unknown> = {
+        full_name: fullName,
+        username,
+        phone: phone || null,
+        updated_at: new Date().toISOString(),
+      }
       if (email) profileUpdate.email = email
-      if (phone) profileUpdate.phone = phone
       if (nextRole) profileUpdate.role = nextRole
 
       const profile = await dbFetch(`/profiles?id=eq.${encodeURIComponent(targetId)}`, {
@@ -283,7 +408,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       })
       if (!profile.ok) throw new Error('Could not update profile')
 
-      if (userId && roleFromUser(actor) !== 'customer') {
+      if (isAdminEdit) {
         await recordAudit(actor, 'customer.update', 'customer', targetId, {
           name: fullName,
           username,
@@ -304,17 +429,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' })
 
-    const url = new URL(req.url ?? '', 'http://localhost')
-    if (url.searchParams.get('view') === 'push') {
+    if (requestUrl.searchParams.get('view') === 'push') {
       const user = await requireUser(req)
-      const stored = user.user_metadata?.pushSubscriptions
-      return send(res, 200, {
-        publicKey: vapidPublicKeyForClient(),
-        subscriptions: Array.isArray(stored) ? stored : [],
-      })
+      const subscriptions = await loadPushSubscriptions(user)
+      return send(res, 200, { publicKey: vapidPublicKeyForClient(), subscriptions })
     }
 
-    if (url.searchParams.get('view') === 'me') {
+    if (requestUrl.searchParams.get('view') === 'me') {
       const user = await requireUser(req)
       const response = await dbFetch(`/profiles?id=eq.${encodeURIComponent(user.id)}&select=full_name,username,phone,email`)
       if (!response.ok) throw new Error('Profile lookup failed')
@@ -326,15 +447,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         phone: profile.phone ?? '',
         email: profile.email ?? '',
         address: String(user.user_metadata?.address ?? ''),
+        photo: String(user.user_metadata?.avatar ?? ''),
       })
     }
 
-    if (url.searchParams.get('view') === 'events') {
+    if (requestUrl.searchParams.get('view') === 'events') {
       await requireAdmin(req)
-      return send(res, 200, await listAuditLogs(1000))
+      const limit = Math.min(1000, Math.max(1, Number(requestUrl.searchParams.get('limit')) || 1000))
+      const offset = Math.max(0, Number(requestUrl.searchParams.get('offset')) || 0)
+      return send(res, 200, await listAuditLogs(limit, offset))
     }
 
-    if (url.searchParams.get('view') === 'audit') {
+    if (requestUrl.searchParams.get('view') === 'audit') {
       await requireAdmin(req)
       return send(res, 200, await listAuditLogs())
     }
@@ -349,18 +473,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const usersPayload = await usersResponse.json() as { users?: AuthUserRow[] }
     const roles = new Map((usersPayload.users ?? []).map((user) => [user.id, user.app_metadata?.role]))
     const addresses = new Map((usersPayload.users ?? []).map((user) => [user.id, String(user.user_metadata?.address ?? '')]))
+    const photos = new Map((usersPayload.users ?? []).map((user) => [user.id, String(user.user_metadata?.avatar ?? '')]))
 
     const customers = profiles.map((profile) => {
       const metadataRole = roles.get(profile.id)
-      const role = metadataRole === 'admin' || metadataRole === 'manager'
-        ? metadataRole
-        : profile.role === 'admin' ? 'admin' : 'customer'
+      const role = metadataRole === 'admin' || metadataRole === 'manager' ? metadataRole : 'customer'
       return {
         id: profile.id,
         name: profile.full_name?.trim() || profile.email?.split('@')[0] || 'FreshPoint customer',
         username: profile.username?.trim() || profile.email?.split('@')[0] || 'customer',
         phone: profile.phone ?? '',
         address: addresses.get(profile.id) ?? '',
+        photo: photos.get(profile.id) ?? '',
         email: profile.email ?? '',
         joinedAt: profile.created_at,
         role,
@@ -374,6 +498,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
     if (error instanceof InputError) return send(res, 400, { error: error.message })
     console.error('Customers API failed:', error)
-    return send(res, 500, { error: 'Customers are temporarily unavailable. Please try again.' })
+    return send(res, 500, {
+      error: isPhotoView
+        ? 'We could not update your profile photo. Please try again.'
+        : 'Customers are temporarily unavailable. Please try again.',
+    })
   }
 }

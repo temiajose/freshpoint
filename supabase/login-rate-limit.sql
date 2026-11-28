@@ -1,5 +1,6 @@
--- Run this in the Supabase SQL editor after audit-logging.sql.
--- The login API also falls back to audit_logs when this migration is not applied.
+-- Run this in the Supabase SQL editor after schema.sql.
+-- The login API falls back to an atomic compare-and-swap row in the
+-- server-only email_confirmations table when this migration is not applied.
 
 create table if not exists public.login_rate_limits (
   attempt_key text primary key,
@@ -73,6 +74,11 @@ begin
         blocked_until = v_blocked_until,
         updated_at = v_now
     where attempt_key = p_key;
+
+  if v_count >= p_limit then
+    return query select false,
+      greatest(1, ceil(extract(epoch from (v_blocked_until - v_now)))::integer), 0;
+  end if;
 
   return query select true, 0, greatest(p_limit - v_count, 0);
 end;

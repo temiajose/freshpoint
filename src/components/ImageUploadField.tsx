@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { imageUrl } from '../lib/assets'
+import { prepareImage } from '../lib/resize-image'
 import { supabase } from '../lib/supabase'
 
 type ImageUploadFieldProps = {
@@ -22,18 +23,19 @@ export function ImageUploadField({ label, value, onChange, folder, hint }: Image
     setError('')
     setUploading(true)
     try {
+      const prepared = await prepareImage(file, folder === 'brand' ? 1600 : 900)
       const { data } = await supabase.auth.getSession()
       const token = data.session?.access_token
       const response = await fetch(`/api/uploads?folder=${encodeURIComponent(folder)}`, {
         method: 'POST',
         headers: {
-          'Content-Type': file.type,
+          'Content-Type': prepared.type,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: file,
+        body: prepared.blob,
       })
-      const result = await response.json() as { key?: string; error?: string }
-      if (!response.ok || !result.key) throw new Error(result.error ?? 'Upload failed')
+      const result = await response.json().catch(() => ({})) as { key?: string; error?: string }
+      if (!response.ok || !result.key) throw new Error(result.error || 'We could not upload that image.')
       onChange(result.key)
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'We could not upload that image.')
@@ -55,7 +57,7 @@ export function ImageUploadField({ label, value, onChange, folder, hint }: Image
             ref={inputRef}
             className="image-upload__input"
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/*"
             onChange={(event) => void handleFile(event)}
             aria-label={label}
           />
@@ -72,7 +74,7 @@ export function ImageUploadField({ label, value, onChange, folder, hint }: Image
               Remove image
             </button>
           ) : null}
-          <small>{value ? 'Image uploaded.' : hint ?? 'JPEG, PNG or WebP up to 4 MB.'}</small>
+          <small>{value ? 'Image uploaded.' : hint ?? 'Any photo — resized automatically for the web.'}</small>
         </div>
       </div>
       {error ? <p className="field-error">{error}</p> : null}

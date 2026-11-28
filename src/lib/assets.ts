@@ -13,3 +13,11 @@ export function imageUrl(key?: string | null, fallback = '') {
   if (publicBase) return `${publicBase}/${value}`
   return fallback
 }
+
+/** Small WebP used in cards and lists, with the original image as the caller's fallback. */
+export function thumbnailUrl(key?: string | null) {
+  const value = key?.trim()
+  if (!publicBase || !value || !/^products\/[^/]+\.(jpe?g|png|webp)$/i.test(value)) return ''
+  const stem = value.replace(/\.[^.]+$/, '').slice('products/'.length)
+  return `${publicBase}/products/thumbs/${stem}.webp`
+}

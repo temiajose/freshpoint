@@ -1,5 +1,5 @@
 import {
-  InputError, assertConfigured, codeExpiry, dbFetch, hashCode, newCode,
+  InputError, assertConfigured, checkOtpRate, codeExpiry, dbFetch, hashCode, newCode,
   readJson, send, sendPasswordResetEmail, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
@@ -15,6 +15,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const email = String(body.email ?? '').trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new InputError('Enter a valid email address.')
 
+    const rate = await checkOtpRate(req, 'forgot-password', email)
+    if (!rate.allowed) {
+      return send(res, 429, { error: 'Too many requests. Please try again shortly.', retryAfter: rate.retryAfter })
+    }
+
     const profileResponse = await dbFetch(
       `/profiles?email=eq.${encodeURIComponent(email)}&select=id,full_name&limit=1`,
     )
@@ -25,7 +30,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const profile = (await profileResponse.json() as Profile[])[0]
 
     // Never reveal whether an address is registered.
-    if (!profile) return send(res, 200, { ok: true })
+    if (!profile) {
+      hashCode(`dummy:${Date.now()}`)
+      return send(res, 200, { ok: true })
+    }
 
     const existingResponse = await dbFetch(
       `/password_resets?email=eq.${encodeURIComponent(email)}&select=created_at`,

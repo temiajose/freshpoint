@@ -10,14 +10,21 @@ The app includes:
 - A mobile-first customer app after login: dashboard, shop, basket/checkout, order history and profile.
 - A separate admin console at `/admin`: overview, order management, products, customers and website editing.
 - A manager workspace at `/manager`: incoming orders, fulfillment and read-only customer context.
-- Installable PWA support with an offline-capable service worker, web manifest and app icons.
+- Installable PWA support with an offline-capable service worker, web manifest and app icons, including same-origin push notifications that work while the app is closed.
+- Self-service profile photos stored in Cloudflare R2, with the object key kept in server-managed account metadata.
+- Account-specific in-app notifications for order creation and every status change, plus new-order alerts for staff.
+- Real business analytics on the admin overview: sessions, catalogue intent, checkout funnel, order views, notification interactions and profile/support actions.
+- Rate-limited sign-in and one-time-code verification, with server-only push subscriptions and hardened profile updates.
 
 ## Quick start
+
+Use Node 22 or newer (the test script uses Node's built-in TypeScript stripping).
 
 ```bash
 npm install
 cp .env.example .env
 # Add your Supabase URL and anon key to .env
+# Put secret keys in the gitignored .env.local instead
 npm run dev
 ```
 
@@ -30,9 +37,21 @@ Without Supabase credentials the site still loads, but sending/verifying a code 
 1. Create a project at [supabase.com](https://supabase.com) and copy its URL and anon key into `.env`.
 2. Keep **Authentication → Providers → Email** enabled. Signup confirmation codes are delivered by Resend, so no SMS provider is needed. Phone sign-in can be added later if you enable a phone provider.
 3. In **Authentication → URL Configuration**, add your site URL (e.g. `http://localhost:5173` locally, your deployed domain in production), and add `http://localhost:5173/**` / `https://your-domain/**` to the redirect allow list.
-4. Run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor. It creates `profiles`, `products`, `orders` and `order_items`, their RLS policies and admin checks, `updated_at` triggers, and the two lookup functions used for username availability and username/password login.
+4. Run these SQL files in the Supabase SQL editor, in order:
+
+   | File | Purpose |
+   | --- | --- |
+   | [`schema.sql`](supabase/schema.sql) | `profiles`, `products`, `orders`, `order_items`, RLS policies, triggers, OTP tables and login lookup functions |
+   | [`audit-logging.sql`](supabase/audit-logging.sql) | `audit_logs`, the shared source for notifications and behaviour analytics |
+   | [`login-rate-limit.sql`](supabase/login-rate-limit.sql) | Atomic `consume_login_attempt` RPC for login throttling |
+   | [`security-hardening.sql`](supabase/security-hardening.sql) | Revokes public identity lookups, guards profile roles, adds atomic `consume_otp_attempt` |
+   | [`push-subscriptions.sql`](supabase/push-subscriptions.sql) | Server-only Web Push subscriptions |
+   | [`manager-roles.sql`](supabase/manager-roles.sql) | Aligns the role constraint and RLS for managers (existing databases) |
+
+   Every migration is idempotent, so re-running it is safe. Without `login-rate-limit.sql` the API falls back to an atomic compare-and-swap row in `email_confirmations`; without `security-hardening.sql` OTP consumption uses the same CAS fallback. Both work, but the RPCs are preferable under heavy concurrency.
 5. Optionally run [`supabase/seed.sql`](supabase/seed.sql) to load the starter catalogue. Product `image` values are Cloudflare R2 object keys and can be filled in later.
-6. Set Site URL in Supabase to your production domain before going live.
+6. Run the identity RPCs with the service role only: `security-hardening.sql` revokes `anon`/`authenticated` execute on `username_exists`, `login_identifier_for_username` and `login_identifier_for_phone` so the public anon key cannot enumerate accounts.
+7. Set Site URL in Supabase to your production domain before going live.
 
 ### Auth flow
 
@@ -80,6 +99,35 @@ Password recovery is email-only. Both login screens link to `/forgot-password`.
 - `api/forgot-password.ts` looks up the profile by email, stores a hashed 6-digit code in the server-only `password_resets` table, and emails a reset link plus code through Resend. Unknown addresses return the same success response so accounts cannot be enumerated.
 - `api/reset-password.ts` validates the code (5 attempts, 10-minute expiry), updates the Supabase Auth password with the secret key, emails a “password changed” notice, and removes the code.
 - The reset page accepts the emailed link or manual code entry, and can request a new code after a 30-second cooldown.
+- Codes are consumed atomically. `consume_otp_attempt` (from `security-hardening.sql`) locks the row in Postgres; the CAS fallback in `server/freshpoint.ts` gives the same 5-attempt guarantee when the RPC is unavailable. Verification, reset, resend and forgot-password also share account and IP throttles.
+
+### Sign-in throttling
+
+- `/api/customers?view=login` allows 8 failed attempts per account per 15 minutes and 200 per IP per 15 minutes, then blocks for 15 minutes. Successful sign-in clears both counters.
+- `consume_login_attempt` from `login-rate-limit.sql` is authoritative. If it is missing, `server/freshpoint.ts` uses an atomic compare-and-swap row in the server-only `email_confirmations` table — never an unlocked read-then-write.
+- The IP is taken from `x-vercel-forwarded-for` first, then `x-real-ip`/`x-forwarded-for`, and is only ever stored as a keyed hash. Both login screens guard against double submission with a submit ref.
+- Unknown usernames and phone numbers still perform a dummy password check so response timing does not reveal which accounts exist.
+
+### Behaviour analytics
+
+- Every tracked action is written to `audit_logs` through the same server-only path that feeds notifications. No new API function is needed: the admin overview reads `/api/customers?view=events` with `limit`/`offset` pagination (1000 rows per page).
+- The overview filters `actorRole = customer` for shopper metrics (sessions, catalogue engagement, basket adds, checkout, notification and support actions). Staff activity is reported separately. Funnel conversion is measured against the previous step's cohort, and all percentages are capped at 100%.
+- Tracked actions include `session.open`, `session.login`, `catalogue.search`, `catalogue.filter`, `catalogue.add`, `catalogue.increase`, `catalogue.decrease`, `cart.open`, `checkout.start`, `order.created`, `order.view`, `notification.open`, `notification.read`, `notification.read_all`, `notification.enable`, `notification.prompt_dismiss`, `profile.update` and `support.contact`.
+- Legacy `auth.login_attempt` rows are excluded from the events feed.
+
+### Profile photos
+
+- Open **Profile → Profile photo** (or tap the avatar) to pick any image the browser can read, in any format and at any size. `src/lib/resize-image.ts` decodes it, respects EXIF orientation, and downscales/re-encodes it to at most 512px as WebP (JPEG fallback), so typical uploads are only tens of KB. `PUT /api/customers?view=photo` stores those resized bytes in `avatars/<user-id>/<uuid>` in R2 after checking the file signature, then saves the object key in the signed-in user's metadata via the service role.
+- Replacing a photo deletes the previous object; `DELETE /api/customers?view=photo` removes both the object and the metadata key. Failed metadata writes roll back the new upload.
+- The browser builds the display URL with `imageUrl()` from `src/lib/assets.ts`, using `VITE_R2_PUBLIC_BASE_URL`. Staff customer lists show the same photo. No database migration is needed for this feature.
+
+### Web push notifications
+
+- Generate VAPID keys with `npx web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` in `.env.local` and in Vercel; the private key is never sent to the browser.
+- `/api/customers?view=push` returns the public key to `src/lib/use-push-notifications.ts`. Subscriptions are saved to the server-only `push_subscriptions` table, limited to five devices per account, and endpoint hosts are validated at save and send time (https, no localhost or IP literals).
+- Order creation and every status change deliver an in-app notification to the account and a push to that account's devices. New orders also notify admins and managers.
+- The service worker registers a navigation route to `/index.html`, so a push that opens `/app/orders` resolves even offline. Notification URLs are restricted to same-origin relative paths.
+- On iOS, FreshPoint must be installed to the home screen before web push can be enabled; the first signed-in visit shows a short explanation prompt, which stays out of the way while other sheets are open.
 
 ### Customer app and admin console
 
@@ -97,7 +145,11 @@ Password recovery is email-only. Both login screens link to `/forgot-password`.
 | `npm run build` | Typecheck and build for production |
 | `npm run preview` | Preview the production build locally |
 | `npm run lint` | Run oxlint |
+| `npm run typecheck` | Typecheck app and Node/Vercel sources |
+| `npm test` | Run the checked-in Node test suite |
 | `npm run r2:upload -- <file> <key>` | Upload an image to the `freshpoint` R2 bucket |
+
+`.github/workflows/ci.yml` runs lint, typecheck, tests and the production build on pushes and pull requests.
 
 ## PWA / deployment
 
@@ -114,19 +166,23 @@ The production build is generated in `dist/`. `vite-plugin-pwa` generates the se
 ## Structure
 
 ```
-api/             Serverless signup, email verification, password reset and code resend routes
-server/          Shared Supabase/Resend helpers and branded email templates
+api/             Serverless auth, customers, orders, products, uploads and site settings routes
+server/          Shared Supabase/Resend helpers, rate limiting, push delivery and email templates
 src/
-  components/    Header, Footer, Layout, Logo, auth/customer/admin shells, guards
-  lib/           Supabase client, auth/store contexts, R2 asset helper, country helpers, demo data
+  components/    Header, Footer, Layout, Logo, auth/customer/admin shells, guards, sheets
+  lib/           Supabase client, auth/store contexts, R2 asset helper, push and sheet helpers
   pages/user/    Dashboard, Shop, Cart, Orders, Profile
-  pages/admin/   Admin login, Dashboard, Orders, Products, Customers, Website
-  pages/         Home, Login, Signup, Verify, 404
-  config.ts      Brand and contact details
-  index.css      Design system and responsive styles
+  pages/admin/   Admin login, Dashboard, Orders, Products, Customers, Website, Audit
+  pages/manager/ Dashboard, Orders, Customers
+  pages/         Home, Login, Signup, Verify, Forgot/reset password, 404
+  styles/        Design system split into tokens, landing, auth, app, admin and responsive files
+  sw.js          Workbox service worker with offline navigation and push handling
+  config.ts      Brand and contact defaults
 public/images/   Bundled hero fallback
 public/icons/    PWA app icons
-supabase/        Database schema and optional starter catalogue
+supabase/        Schema, audit logging, rate limits, hardening, push and role migrations
+tests/           Node tests for security helpers and response encoding
+.github/workflows/ Continuous integration
 ```
 
 © FreshPoint — A OnePlan Enterprise brand.

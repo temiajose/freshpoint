@@ -24,6 +24,14 @@ export function AdminLoginPage() {
   const [loading, setLoading] = useState(false)
   const submittingRef = useRef(false)
 
+  function flagLogin() {
+    try {
+      window.sessionStorage.setItem('freshpoint:pending-login', '1')
+    } catch {
+      // Activity tracking is best-effort.
+    }
+  }
+
   if (user) return <Navigate to={isAdmin(user) ? '/admin' : homePathForUser(user)} replace />
 
   async function handleSubmit(event: FormEvent) {
@@ -64,6 +72,7 @@ export function AdminLoginPage() {
         return
       }
 
+      flagLogin()
       navigate('/admin', { replace: true })
     } finally {
       setLoading(false)

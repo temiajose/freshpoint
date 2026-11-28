@@ -41,15 +41,17 @@ export function CartPage() {
     return () => { active = false }
   }, [session?.access_token])
 
-  const cartItemsRef = useRef(cart.reduce((sum, line) => sum + line.quantity, 0))
+  const trackedRef = useRef(false)
   useEffect(() => {
+    if (trackedRef.current || !user?.id) return
+    trackedRef.current = true
     trackEvent({
       action: 'cart.open',
       targetType: 'cart',
       targetId: 'basket',
-      details: { items: cartItemsRef.current },
+      details: { items: cart.reduce((sum, line) => sum + line.quantity, 0) },
     })
-  }, [trackEvent])
+  }, [user?.id, trackEvent, cart])
 
   function toggleSaved(next: boolean) {
     setUseSaved(next)

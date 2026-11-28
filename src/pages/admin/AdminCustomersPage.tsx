@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { SheetCloseButton } from '../../components/SheetCloseButton'
+import { imageUrl } from '../../lib/assets'
 import { useAuth } from '../../lib/auth-context'
 import { useData } from '../../lib/data-store'
 import { formatDate, initials } from '../../lib/format'
@@ -76,7 +77,9 @@ export function AdminCustomersPage({ readOnly = false }: { readOnly?: boolean })
             const count = customer.phone ? orders.filter((order) => digits(order.phone) === digits(customer.phone)).length : 0
             return (
               <button className="customer-row" key={customer.id} type="button" onClick={() => open(customer)}>
-                <span className="profile-avatar profile-avatar--small">{initials(customer.name)}</span>
+                <span className="profile-avatar profile-avatar--small">
+                  {imageUrl(customer.photo) ? <img src={imageUrl(customer.photo)} alt="" /> : initials(customer.name)}
+                </span>
                 <span className="customer-row__main">
                   <span className="customer-row__title">
                     <strong>{customer.name}</strong>
@@ -104,7 +107,9 @@ export function AdminCustomersPage({ readOnly = false }: { readOnly?: boolean })
             </div>
 
             <div className="customer-sheet__summary">
-              <span className="profile-avatar profile-avatar--small">{initials(draft.name || selected.name)}</span>
+              <span className="profile-avatar profile-avatar--small">
+                {imageUrl(selected.photo) ? <img src={imageUrl(selected.photo)} alt="" /> : initials(draft.name || selected.name)}
+              </span>
               <div>
                 <strong>@{draft.username || selected.username}</strong>
                 <small>Joined {formatDate(selected.joinedAt)}</small>

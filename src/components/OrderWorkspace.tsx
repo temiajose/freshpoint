@@ -14,8 +14,16 @@ export function OrderWorkspace({ manager = false }: { manager?: boolean }) {
   const { orders, updateOrderStatus } = useData()
   const [filter, setFilter] = useState<'All' | OrderStatus>('All')
   const [params, setParams] = useSearchParams()
+  const focusedOrder = params.get('order')
   const [openedId, setOpenedId] = useState('')
-  const selectedId = params.get('order') || openedId
+  const selectedId = openedId || focusedOrder
+
+  function clearFocusedOrder() {
+    if (!params.has('order')) return
+    const next = new URLSearchParams(params)
+    next.delete('order')
+    setParams(next, { replace: true })
+  }
   const [busyId, setBusyId] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -28,6 +36,7 @@ export function OrderWorkspace({ manager = false }: { manager?: boolean }) {
     : orders.filter((order) => order.status === status).length
 
   function openOrder(orderId: string) {
+    clearFocusedOrder()
     setOpenedId(orderId)
     setError('')
     setNotice('')
@@ -35,11 +44,7 @@ export function OrderWorkspace({ manager = false }: { manager?: boolean }) {
 
   function closeOrder() {
     setOpenedId('')
-    if (params.has('order')) {
-      const next = new URLSearchParams(params)
-      next.delete('order')
-      setParams(next, { replace: true })
-    }
+    clearFocusedOrder()
     setError('')
     setNotice('')
   }
