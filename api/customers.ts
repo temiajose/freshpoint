@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import {
   AuthError, ForbiddenError, InputError, adminFetch, assertAuthConfigured, clearLoginAttempts,
-  consumeLoginAttempt, dbFetch, isValidPushEndpoint, listAuditLogs, loginIdentityKey, loginIpKey,
-  pushSubscriptionsFromMetadata, readJson, readUploadedImage, recordAudit, requireAdmin, requireStaff,
+  consumeLoginAttempt, dbFetch, findProfileByPhone, findProfileByUsername, isValidPushEndpoint,
+  listAuditLogs, loginIdentityKey, loginIpKey, pushSubscriptionsFromMetadata, readJson, readUploadedImage,
+  recordAudit, requireAdmin, requireStaff,
   requireUser, roleFromUser, signInWithPassword, vapidPublicKeyForClient, send, clientEventContext,
   type AuthUser, type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
@@ -113,30 +114,18 @@ async function loadPushSubscriptions(user: AuthUser): Promise<SubscriptionRow[]>
 async function resolveLoginRoute(method: string, normalized: string): Promise<LoginRoute | null> {
   if (method === 'email') return { identifier: normalized, usePhone: false, normalized }
   if (method === 'phone') {
-    const response = await dbFetch('/rpc/login_identifier_for_phone', {
-      method: 'POST',
-      body: JSON.stringify({ p_phone: normalized }),
-    })
-    if (response.ok) {
-      const rows = await response.json() as Array<{ email?: string }>
-      const email = rows[0]?.email
-      if (email) return { identifier: email, usePhone: false, normalized }
-    }
+    const profile = await findProfileByPhone(normalized)
+    if (profile?.email) return { identifier: profile.email, usePhone: false, normalized }
     return { identifier: normalized, usePhone: true, normalized }
   }
 
-  const response = await dbFetch('/rpc/login_identifier_for_username', {
-    method: 'POST',
-    body: JSON.stringify({ p_username: normalized }),
-  })
-  if (!response.ok) return null
-  const rows = await response.json() as Array<{ identifier?: string; kind?: string }>
-  const identifier = rows[0]?.identifier
-  if (!identifier) return null
-  const usePhone = rows[0]?.kind === 'phone'
+  const profile = await findProfileByUsername(normalized)
+  if (!profile) return null
+  if (profile.email) return { identifier: profile.email, usePhone: false, normalized }
+  if (!profile.phone) return null
   return {
-    identifier: usePhone ? `+${identifier.replace(/\D/g, '')}` : identifier,
-    usePhone,
+    identifier: `+${profile.phone.replace(/\D/g, '')}`,
+    usePhone: true,
     normalized,
   }
 }

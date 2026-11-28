@@ -1,6 +1,6 @@
 import {
-  InputError, adminFetch, assertConfigured, dbFetch, hashCode, newCode, codeExpiry,
-  readJson, recordAudit, send, sendConfirmationEmail,
+  InputError, adminFetch, assertConfigured, dbFetch, findProfileByUsername, hashCode, newCode, codeExpiry,
+  pendingIdentityExists, readJson, recordAudit, send, sendConfirmationEmail,
   type ApiRequest, type ApiResponse,
 } from '../server/freshpoint.js'
 
@@ -24,17 +24,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!/^[a-z0-9_]{3,20}$/.test(username)) throw new InputError('Use 3–20 letters, numbers or underscores for your username.')
     if (phone && !/^\+[1-9]\d{6,14}$/.test(phone)) throw new InputError('Enter a valid phone number.')
 
-    const takenResponse = await dbFetch('/rpc/username_exists', {
-      method: 'POST',
-      body: JSON.stringify({ p_username: username }),
-    })
-    if (!takenResponse.ok) throw new Error('Username lookup failed')
-    if ((await takenResponse.json()) === true) throw new InputError('That username is taken. Choose another.')
+    if (await findProfileByUsername(username) || await pendingIdentityExists('username', username)) {
+      throw new InputError('That username is taken. Choose another.')
+    }
 
     if (phone) {
       const phoneResponse = await dbFetch(`/profiles?phone=eq.${encodeURIComponent(phone)}&select=id&limit=1`)
       if (!phoneResponse.ok) throw new Error('Phone lookup failed')
-      if ((await phoneResponse.json() as unknown[]).length > 0) {
+      if ((await phoneResponse.json() as unknown[]).length > 0
+        || await pendingIdentityExists('phone', phone)) {
         throw new InputError('That phone number is already registered.')
       }
     }

@@ -144,6 +144,47 @@ export function dbFetch(path: string, init: RequestInit = {}) {
   return adminFetch(`/rest/v1${path}`, init)
 }
 
+export type ProfileIdentity = {
+  id: string
+  username?: string | null
+  email?: string | null
+  phone?: string | null
+}
+
+/** Resolve a username without depending on the identity RPCs' grants. */
+export async function findProfileByUsername(username: string): Promise<ProfileIdentity | null> {
+  const response = await dbFetch(`/profiles?select=id,username,email,phone&username=ilike.${encodeURIComponent(username)}`)
+  if (!response.ok) throw new Error('Username lookup failed')
+  const rows = await response.json() as ProfileIdentity[]
+  const expected = username.toLowerCase()
+  return rows.find((row) => String(row.username ?? '').toLowerCase() === expected) ?? null
+}
+
+/** Resolve a phone number regardless of how the stored profile formats it. */
+export async function findProfileByPhone(phone: string): Promise<ProfileIdentity | null> {
+  const response = await dbFetch('/profiles?select=id,username,email,phone&phone=not.is.null')
+  if (!response.ok) throw new Error('Phone lookup failed')
+  const digits = phone.replace(/\D/g, '')
+  const rows = await response.json() as ProfileIdentity[]
+  return rows.find((row) => String(row.phone ?? '').replace(/\D/g, '') === digits) ?? null
+}
+
+/** Usernames and phones reserved by signups that are still awaiting confirmation. */
+export async function pendingIdentityExists(field: 'username' | 'phone', value: string): Promise<boolean> {
+  const path = field === 'username'
+    ? `/email_confirmations?select=username&username=ilike.${encodeURIComponent(value)}`
+    : '/email_confirmations?select=phone&phone=not.is.null'
+  const response = await dbFetch(path)
+  if (response.status === 404) return false
+  if (!response.ok) throw new Error('Pending identity lookup failed')
+  const rows = await response.json() as Array<{ username?: string | null; phone?: string | null }>
+  const expected = field === 'username' ? value.toLowerCase() : value.replace(/\D/g, '')
+  return rows.some((row) => {
+    const stored = String(row[field] ?? '')
+    return field === 'username' ? stored.toLowerCase() === expected : stored.replace(/\D/g, '') === expected
+  })
+}
+
 export type AuthUser = {
   id: string
   email?: string | null
