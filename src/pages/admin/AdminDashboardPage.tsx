@@ -148,7 +148,7 @@ export function AdminDashboardPage() {
 
   const locationGroups = new Map<string, { country: string; city: string; people: Set<string>; events: number; last: string }>()
   const deviceGroups = new Map<string, { device: string; browser: string; people: Set<string>; events: number }>()
-  for (const event of shopper) {
+  for (const event of activity) {
     const country = detailText(event.details.country)
     const city = detailText(event.details.city)
     const locationKey = `${country}|${city}`
@@ -531,7 +531,7 @@ export function AdminDashboardPage() {
         </section>
 
         <section className="admin-panel analytics-panel">
-          <div className="admin-panel__head"><h2>Where customers access from</h2><span className="admin-muted">Country and city · derived on the server</span></div>
+          <div className="admin-panel__head"><h2>Where customers access from</h2><span className="admin-muted">All roles · derived on the server</span></div>
           {locations.length ? (
             <div className="analytics-scroll">
               <table className="analytics-table">
