@@ -54,6 +54,10 @@ export function Footer() {
       <div className="container footer__bottom">
         <p>© {year} {settings.brand.copyright}</p>
         <p>{settings.footer.bottomLine}</p>
+        <nav className="footer__legal" aria-label="Legal documents">
+          <Link to="/privacy">Privacy Policy</Link>
+          <Link to="/data-safety">Data Safety</Link>
+        </nav>
       </div>
     </footer>
   )

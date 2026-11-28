@@ -13,6 +13,7 @@ const VerifyPage = lazy(() => import('./pages/VerifyPage').then((m) => ({ defaul
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })))
+const LegalPage = lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })))
 const DashboardPage = lazy(() => import('./pages/user/DashboardPage').then((m) => ({ default: m.DashboardPage })))
 const ShopPage = lazy(() => import('./pages/user/ShopPage').then((m) => ({ default: m.ShopPage })))
 const CartPage = lazy(() => import('./pages/user/CartPage').then((m) => ({ default: m.CartPage })))
@@ -77,6 +78,8 @@ export function App() {
 
         <Route element={<Layout />}>
           <Route path="/" element={<Home />} />
+          <Route path="/privacy" element={<LegalPage />} />
+          <Route path="/data-safety" element={<LegalPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

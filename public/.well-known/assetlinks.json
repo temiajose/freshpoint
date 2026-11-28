@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.freshpoint.app",
+      "sha256_cert_fingerprints": ["47:39:F2:21:39:AA:5C:CE:DB:A4:58:28:64:3F:8E:68:F6:8E:2B:68:89:18:BE:B5:92:8B:1C:F5:EC:83:55:35"]
+    }
+  }
+]
