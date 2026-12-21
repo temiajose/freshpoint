@@ -4,11 +4,12 @@ import {
   SiteSettingsContext, defaultSiteSettings, mergeSiteSettings,
   type SiteSettings,
 } from './site-content'
-import { supabase } from './supabase'
 
 const STORAGE_KEY = 'freshpoint-site-v1'
 
 async function sessionHeaders() {
+  // Loaded on demand: saving settings is the only path that needs Supabase.
+  const { supabase } = await import('./supabase')
   const { data } = await supabase.auth.getSession()
   const token = data.session?.access_token
   return token ? { Authorization: `Bearer ${token}` } : {}

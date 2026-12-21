@@ -50,7 +50,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) return 'vendor'
+          if (!id.includes('node_modules')) return
+          // Supabase is loaded on demand; forcing it into the vendor chunk
+          // would put it back on the landing page's critical path.
+          if (id.includes('@supabase')) return
+          return 'vendor'
         },
       },
     },

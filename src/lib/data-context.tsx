@@ -11,7 +11,7 @@ const CART_STORAGE_KEY = 'freshpoint-cart-v1'
 const NOTIFICATION_READS_KEY = 'freshpoint-notification-reads-v1'
 const CART_TTL_MS = 14 * 24 * 60 * 60 * 1000
 const NOTIFICATION_POLL_MS = 15 * 1000
-const ACTIVITY_POLL_MS = 60 * 1000
+const ACTIVITY_POLL_MS = 5 * 60 * 1000
 const PENDING_LOGIN_KEY = 'freshpoint:pending-login'
 
 type StoredCart = { lines: CartLine[]; savedAt: number }
@@ -98,7 +98,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const token = session?.access_token
   const staff = isStaff(user)
   const { pathname } = useLocation()
-  const adminRoute = pathname === '/admin' || pathname.startsWith('/admin/')
   const [data, setData] = useState<DataState>(() => ({
     products: [],
     orders: [],
@@ -175,6 +174,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!token || !user?.id) return
     let active = true
+    let lastSignature = ''
     const load = async () => {
       if (document.visibilityState === 'hidden') return
       try {
@@ -182,6 +182,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (!response.ok || !active) return
         const payload = await response.json() as { orders: Order[]; notifications: AppNotification[] }
         if (!active) return
+        // Polling every 15s must not rebuild the whole app when nothing changed.
+        const signature = JSON.stringify([payload.orders, payload.notifications])
+        if (signature === lastSignature) return
+        lastSignature = signature
         const reads = loadNotificationReads(user.id!)
         setData((current) => ({
           ...current,
@@ -220,8 +224,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [token, staff])
 
   useEffect(() => {
-    if (!token || user?.app_metadata?.role !== 'admin' || !adminRoute) return
+    if (!token || user?.app_metadata?.role !== 'admin' || pathname !== '/admin') return
     let active = true
+    let lastSignature = ''
     const load = async () => {
       if (document.visibilityState === 'hidden') return
       try {
@@ -240,6 +245,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (offset > 20000) break
         }
         if (!active) return
+        const signature = JSON.stringify(rows)
+        if (signature === lastSignature) return
+        lastSignature = signature
         setData((current) => ({ ...current, events: rows, eventsToken: token }))
       } catch {
         // Activity is non-critical; the next poll will retry.
@@ -254,7 +262,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [token, user?.app_metadata?.role, adminRoute])
+  }, [token, user?.app_metadata?.role, pathname])
 
   useEffect(() => {
     try {

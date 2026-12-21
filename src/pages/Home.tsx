@@ -12,7 +12,9 @@ export function Home() {
   const { settings } = useSiteSettings()
   const [heroPhotoLoaded, setHeroPhotoLoaded] = useState(false)
   const heroImage = imageUrl(settings.brand.heroPhotoKey, '/images/hero-market.jpg')
-  const heroWebp = settings.brand.heroPhotoKey ? heroImage.replace(/\.(jpe?g|png)$/i, '.webp') : ''
+  const heroWebp = settings.brand.heroPhotoKey
+    ? heroImage.replace(/\.(jpe?g|png)$/i, '.webp')
+    : '/images/hero-market.webp'
   const featured = products.filter((product) => product.active !== false).slice(0, 8)
 
   useLayoutEffect(() => {
