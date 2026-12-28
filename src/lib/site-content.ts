@@ -22,6 +22,7 @@ export type SiteCategory = {
 }
 export type SiteFeature = { title: string; text: string }
 export type SiteStep = { title: string; text: string }
+export type SiteAnnouncementSlide = { image: string; caption: string }
 
 export type SiteAppInterface = {
   shell: {
@@ -338,7 +339,9 @@ export type SiteSettings = {
     logoLightKey: string
   }
   announcement: { primary: string; secondary: string }
+  announcements: { items: SiteAnnouncementSlide[] }
   contact: { location: string; email: string; phone: string; whatsapp: string; hours: string }
+  delivery: { freeDeliveryThreshold: number; deliveryPromise: string }
   navigation: SiteLink[]
   hero: {
     eyebrow: string

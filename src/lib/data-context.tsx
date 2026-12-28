@@ -291,9 +291,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   function setCartQuantity(productId: string, quantity: number) {
     setData((current) => {
       if (!Number.isFinite(quantity)) return current
-      const requested = Math.floor(quantity)
+      const requested = Math.round(quantity * 2) / 2
       const product = current.products.find((item) => item.id === productId)
-      const max = product ? (product.active === false ? 0 : Math.max(0, product.stock)) : requested
+      const max = product ? (product.active === false ? 0 : Math.max(0, Number(product.stock))) : requested
       const next = Math.min(requested, max)
       const existing = current.cart.some((line) => line.productId === productId)
       return {
@@ -311,7 +311,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setData((current) => ({ ...current, cart: [] }))
   }
 
-  async function placeOrder(details: { customer: string; phone: string; address: string }) {
+  async function placeOrder(details: { customer: string; phone: string; address: string; substitution?: string; paymentMethod?: string; deliveryArea?: string; landmark?: string; deliveryTime?: string }) {
     const lines = availableCart(data.cart, data.products)
     if (!lines.length) throw new Error('Your basket is empty. Add a product first.')
 

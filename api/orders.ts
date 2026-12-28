@@ -164,9 +164,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const customer = String(body.customer ?? '').trim()
       const phone = String(body.phone ?? '').trim()
       const address = String(body.address ?? '').trim()
+      const substitution = String(body.substitution ?? '').trim().slice(0, 200)
+      const paymentMethod = String(body.paymentMethod ?? 'Cash on delivery').trim().slice(0, 60) || 'Cash on delivery'
+      const deliveryArea = String(body.deliveryArea ?? '').trim().slice(0, 120)
+      const landmark = String(body.landmark ?? '').trim().slice(0, 200)
+      const deliveryTime = String(body.deliveryTime ?? '').trim().slice(0, 80)
       if (customer.length < 2) throw new InputError('Enter a delivery name.')
       if (phone.length < 9) throw new InputError('Enter a valid phone number.')
-      if (address.length < 5) throw new InputError('Enter a delivery address.')
+      if (address.length < 5) throw new InputError('Enter a delivery address or landmark.')
+      const fullAddress = [deliveryArea, address, landmark ? `Landmark: ${landmark}` : '', deliveryTime ? `Preferred time: ${deliveryTime}` : ''].filter(Boolean).join(' · ')
 
       const rawItems = body.items
       if (!Array.isArray(rawItems) || !rawItems.length) throw new InputError('Your basket is empty.')
@@ -176,7 +182,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         const item = entry as { productId?: unknown; quantity?: unknown }
         const productId = String(item.productId ?? '').trim()
         const quantity = Number(item.quantity)
-        if (!productId || seen.has(productId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 99) return []
+        const validQty = Number.isFinite(quantity) && quantity >= 0.5 && quantity <= 99 && Math.abs(quantity * 2 - Math.round(quantity * 2)) < 0.0001
+        if (!productId || seen.has(productId) || !validQty) return []
         seen.add(productId)
         return [{ productId, quantity }]
       })
@@ -204,20 +211,36 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       await deductStock(items.map((item) => ({ productId: item.product_id, quantity: item.quantity })))
 
       const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
-      const order = {
+      const baseOrder = {
         id: `FP-${Date.now()}-${randomInt(10, 99)}`,
         user_id: user.id,
         customer,
         phone,
-        address,
+        address: fullAddress,
         total,
         status: 'Pending',
       }
-      const orderResponse = await dbFetch('/orders', {
+      const order = {
+        ...baseOrder,
+        payment_method: paymentMethod,
+        delivery_area: deliveryArea,
+        landmark,
+        delivery_time: deliveryTime,
+        delivery_note: substitution,
+      }
+      let orderResponse = await dbFetch('/orders', {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify(order),
       })
+      if (!orderResponse.ok) {
+        // Backward compat if delivery/payment columns are not migrated yet.
+        orderResponse = await dbFetch('/orders', {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(baseOrder),
+        })
+      }
       if (!orderResponse.ok) throw new Error('Order creation failed')
       const orderRows = await orderResponse.json() as OrderRow[]
 
@@ -236,7 +259,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         userId: user.id,
         items: items.map((item) => ({ productId: item.product_id, quantity: item.quantity })),
       })
-      await recordAudit(user, 'order.created', 'order', order.id, { userId: user.id, status: 'Pending' })
+      await recordAudit(user, 'order.created', 'order', order.id, { userId: user.id, status: 'Pending', paymentMethod, deliveryArea, landmark, deliveryTime, ...(substitution ? { substitution } : {}) })
       await sendPush(
         'Order placed',
         `Order ${order.id} was received and is being reviewed.`,

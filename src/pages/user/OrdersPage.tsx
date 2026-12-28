@@ -4,13 +4,21 @@ import { SheetCloseButton } from '../../components/SheetCloseButton'
 import { StatusBadge } from '../../components/StatusBadge'
 import { useData } from '../../lib/data-store'
 import { formatDate, formatMoney } from '../../lib/format'
+import { useNavigate } from 'react-router-dom'
+
+const ORDER_STEPS = ['Pending', 'Preparing', 'Out for delivery', 'Delivered'] as const
+
+function stepIndex(status: string) {
+  return ORDER_STEPS.indexOf(status as (typeof ORDER_STEPS)[number])
+}
 import { useSiteSettings } from '../../lib/site-content'
 import { useSheetDismiss } from '../../lib/use-sheet-dismiss'
 
 export function OrdersPage() {
-  const { orders, trackEvent } = useData()
+  const { orders, products, cart, setCartQuantity, trackEvent } = useData()
   const { settings } = useSiteSettings()
   const copy = settings.interface.app.orders
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const focusedOrder = params.get('order')
   const [openedId, setOpenedId] = useState('')
@@ -53,6 +61,33 @@ export function OrdersPage() {
     clearFocusedOrder()
   }
 
+  function reorder(orderId: string) {
+    const order = sorted.find((item) => item.id === orderId)
+    if (!order) return
+    let added = 0
+    let skipped = 0
+    for (const item of order.items) {
+      const product = products.find((p) =>
+        item.productId ? p.id === item.productId : p.name.toLowerCase() === item.name.toLowerCase(),
+      )
+      if (!product || product.active === false || product.stock <= 0) {
+        skipped += 1
+        continue
+      }
+      const current = cart.find((line) => line.productId === product.id)?.quantity ?? 0
+      setCartQuantity(product.id, Math.min(product.stock, current + item.quantity))
+      added += 1
+    }
+    trackEvent({
+      action: 'order.reorder',
+      targetType: 'order',
+      targetId: orderId,
+      details: { added, skipped },
+    })
+    closeOrder()
+    navigate('/app/cart')
+  }
+
   useSheetDismiss(Boolean(selected), closeOrder)
 
   return (
@@ -84,6 +119,9 @@ export function OrdersPage() {
                   <path d="m9 18 6-6-6-6" />
                 </svg>
               </button>
+              <button type="button" className="order-row__reorder" onClick={() => reorder(order.id)}>
+                Order again
+              </button>
             </article>
           ))}
         </div>
@@ -112,6 +150,26 @@ export function OrdersPage() {
               <strong>{formatMoney(selected.total)}</strong>
             </div>
 
+            {selected.status === 'Cancelled' ? (
+              <p className="order-tracking__cancelled">This order was cancelled.</p>
+            ) : (
+              <>
+                <ol className="order-tracking" aria-label="Order progress">
+                  {ORDER_STEPS.map((step, idx) => {
+                    const current = stepIndex(selected.status)
+                    const state = current >= idx ? 'is-done' : ''
+                    return (
+                      <li className={state} key={step}>
+                        <span className="order-tracking__dot" />
+                        <span>{step}</span>
+                      </li>
+                    )
+                  })}
+                </ol>
+                <p className="order-tracking__note">Live location tracking is coming soon. Status updates appear here.</p>
+              </>
+            )}
+
             <div className="order-sheet__block">
               <h3>Delivery</h3>
               <div className="order-sheet__detail">
@@ -137,6 +195,9 @@ export function OrdersPage() {
               </div>
               <div className="order-sheet__total"><span>Total</span><strong>{formatMoney(selected.total)}</strong></div>
             </div>
+            <button type="button" className="btn btn--primary btn--block" onClick={() => reorder(selected.id)}>
+              Order again
+            </button>
           </div>
         </div>
       ) : null}

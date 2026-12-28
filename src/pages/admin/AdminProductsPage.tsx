@@ -12,6 +12,7 @@ const tones: Product['tone'][] = ['green', 'orange', 'amber', 'brown', 'red', 't
 
 const emptyProduct: Product = {
   id: '', name: '', category: 'Vegetables', price: 0, unit: 'per kg', emoji: '', tone: 'green', stock: 0, reorderLevel: 10, image: '', active: true,
+  vendorName: '', vendorPhoto: '', vendorNote: '',
 }
 
 function restockLevel(product: Product) {
@@ -184,6 +185,19 @@ export function AdminProductsPage() {
                   value={form.image ?? ''}
                   onChange={(key) => setForm((current) => ({ ...current, image: key }))}
                   folder="products"
+                />
+                <div className="field"><label htmlFor="vendorName">Vendor / supplier name</label>
+                  <input id="vendorName" value={form.vendorName ?? ''} onChange={(event) => setForm({ ...form, vendorName: event.target.value })} placeholder="e.g. Mama Achan (Gudele Market)" />
+                </div>
+                <div className="field"><label htmlFor="vendorNote">Vendor note (location / trust note)</label>
+                  <input id="vendorNote" value={form.vendorNote ?? ''} onChange={(event) => setForm({ ...form, vendorNote: event.target.value })} placeholder="e.g. Fresh from local farm, Juba" />
+                </div>
+                <ImageUploadField
+                  label="Vendor photo (optional)"
+                  value={form.vendorPhoto ?? ''}
+                  onChange={(key) => setForm((current) => ({ ...current, vendorPhoto: key }))}
+                  folder="brand"
+                  hint="A photo of the vendor/farm builds customer trust."
                 />
                 <div className="field"><label htmlFor="productTone">Colour</label>
                   <select id="productTone" value={form.tone} onChange={(event) => setForm({ ...form, tone: event.target.value as Product['tone'] })}>

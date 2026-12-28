@@ -22,6 +22,9 @@
     "primary": "Farm-fresh produce, delivered across Juba",
     "secondary": "Fresh produce for every home"
   },
+  "announcements": {
+    "items": []
+  },
   "contact": {
     "location": "Juba, South Sudan",
     "email": "hello@freshpointltd.com",
@@ -229,7 +232,7 @@
       "countryCode": "Country code",
       "phoneLabel": "Phone number",
       "phoneOptional": "(optional)",
-      "phonePlaceholder": "900 123 456",
+      "phonePlaceholder": "900 000 000",
       "otpLabel": "Six digit verification code",
       "digitLabel": "Digit",
       "mainNavigation": "Main navigation",
@@ -429,7 +432,7 @@
         "nameLabel": "Full name",
         "namePlaceholder": "Your name",
         "phoneLabel": "Phone number",
-        "phonePlaceholder": "+211900123456",
+        "phonePlaceholder": "+211 900 000 000",
         "addressLabel": "Delivery address",
         "addressPlaceholder": "Area, street or landmark in Juba",
         "nameError": "Enter your name.",
@@ -448,7 +451,7 @@
         "intro": "Follow your orders from placement to delivery.",
         "emptyHeading": "No orders yet",
         "emptyBody": "Your orders will show up here once you place one.",
-        "browseProduce": "Browse produce"
+        "browseProduce": "Start shopping"
       },
       "profile": {
         "eyebrow": "Your account",
@@ -472,7 +475,7 @@
         "contactSupportHint": "Questions about an order or delivery?",
         "signOut": "Sign out",
         "username": "Username",
-        "phoneLabel": "Phone number",
+        "phoneLabel": "Phone number (+211)",
         "addressLabel": "Delivery address",
         "addressPlaceholder": "Area, street or landmark in Juba",
         "addressOptional": "(optional)",
@@ -501,5 +504,9 @@
         "passwordError": "We could not change your password. Please try again."
       }
     }
+  },
+  "delivery": {
+    "freeDeliveryThreshold": 20000,
+    "deliveryPromise": "Delivered fresh across Juba · same-day delivery on orders placed before 4pm"
   }
 }

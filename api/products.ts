@@ -15,17 +15,24 @@ type ProductRow = {
   reorder_level?: number | string | null
   image: string | null
   is_active?: boolean
+  vendor_name?: string | null
+  vendor_photo?: string | null
+  vendor_note?: string | null
 }
 
 const tones = new Set(['red', 'orange', 'brown', 'green', 'amber', 'teal'])
-const fullProductColumns = 'id,name,category,price,unit,emoji,tone,stock,reorder_level,image,is_active'
+const fullProductColumns = 'id,name,category,price,unit,emoji,tone,stock,reorder_level,image,is_active,vendor_name,vendor_photo,vendor_note'
 const legacyProductColumns = 'id,name,category,price,unit,emoji,tone,stock,image,is_active'
 
-function missingReorderColumn(payload: string) {
+function missingColumn(payload: string) {
   const message = payload.toLowerCase()
-  return message.includes('reorder_level')
-    && (message.includes('does not exist') || message.includes('42703')
+  return (message.includes('does not exist') || message.includes('42703')
       || message.includes('could not find') || message.includes('pgrst204'))
+    && (message.includes('reorder_level') || message.includes('vendor_name') || message.includes('vendor_photo') || message.includes('vendor_note'))
+}
+
+function isHalfStep(value: number) {
+  return Number.isFinite(value) && Math.abs(value * 2 - Math.round(value * 2)) < 0.0001
 }
 
 function mapProduct(row: ProductRow) {
@@ -41,6 +48,9 @@ function mapProduct(row: ProductRow) {
     reorderLevel: row.reorder_level === null || row.reorder_level === undefined ? 10 : Number(row.reorder_level),
     image: row.image ?? '',
     active: row.is_active !== false,
+    vendorName: row.vendor_name ?? '',
+    vendorPhoto: row.vendor_photo ?? '',
+    vendorNote: row.vendor_note ?? '',
   }
 }
 
@@ -57,8 +67,8 @@ function productFromBody(body: Record<string, unknown>) {
   if (name.length < 2) throw new InputError('Enter a product name.')
   if (!category) throw new InputError('Choose a category.')
   if (!Number.isFinite(price) || price <= 0) throw new InputError('Enter a price greater than zero.')
-  if (!Number.isInteger(stock) || stock < 0) throw new InputError('Enter a valid stock quantity.')
-  if (!Number.isInteger(reorderLevel) || reorderLevel < 0) throw new InputError('Enter a valid restock baseline.')
+  if (!isHalfStep(stock) || stock < 0) throw new InputError('Enter a valid stock quantity.')
+  if (!isHalfStep(reorderLevel) || reorderLevel < 0) throw new InputError('Enter a valid restock baseline.')
   if (!tones.has(tone)) throw new InputError('Choose a valid colour.')
 
   return {
@@ -73,6 +83,9 @@ function productFromBody(body: Record<string, unknown>) {
     reorder_level: reorderLevel,
     image: String(body.image ?? '').trim() || null,
     is_active: body.active !== false,
+    vendor_name: String(body.vendorName ?? '').trim() || null,
+    vendor_photo: String(body.vendorPhoto ?? '').trim() || null,
+    vendor_note: String(body.vendorNote ?? '').trim() || null,
   }
 }
 
@@ -82,7 +95,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       let response = await dbFetch(`/products?select=${fullProductColumns}&order=created_at.asc`)
       if (!response.ok) {
         const error = await response.text()
-        if (!missingReorderColumn(error)) throw new Error('Product catalogue lookup failed')
+        if (!missingColumn(error)) throw new Error('Product catalogue lookup failed')
         response = await dbFetch(`/products?select=${legacyProductColumns}&order=created_at.asc`)
         if (!response.ok) throw new Error('Product catalogue lookup failed')
       }
@@ -101,9 +114,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       })
       if (!response.ok) {
         const error = await response.text()
-        if (!missingReorderColumn(error)) throw new Error('Product save failed')
-        const legacyProduct = { ...product }
+        if (!missingColumn(error)) throw new Error('Product save failed')
+        const legacyProduct = { ...product } as Record<string, unknown>
         delete legacyProduct.reorder_level
+        delete legacyProduct.vendor_name
+        delete legacyProduct.vendor_photo
+        delete legacyProduct.vendor_note
         response = await dbFetch('/products?on_conflict=id', {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
@@ -118,8 +134,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         stock: product.stock,
         reorderLevel: product.reorder_level,
         active: product.is_active,
+        vendorName: product.vendor_name,
       })
-      return send(res, 200, { product: mapProduct(rows[0] ?? product) })
+      return send(res, 200, { product: mapProduct(rows[0] ?? (product as unknown as ProductRow)) })
     }
 
     if (req.method === 'DELETE') {
@@ -143,6 +160,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
     if (error instanceof InputError) return send(res, 400, { error: error.message })
     console.error('Products API failed:', error)
-    return send(res, 500, { error: 'The product catalogue is temporarily unavailable. Please try again.' })
+    return send(res, 500, { error: 'We could not update the product catalogue. Please try again.' })
   }
 }

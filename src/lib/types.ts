@@ -17,6 +17,10 @@ export type Product = {
   image?: string | null
   /** Hidden products stay in the catalogue but disappear from the shop and landing page. */
   active?: boolean
+  /** Vendor / supplier details shown to customers for trust. */
+  vendorName?: string | null
+  vendorPhoto?: string | null
+  vendorNote?: string | null
 }
 
 export type CartLine = { productId: string; quantity: number }

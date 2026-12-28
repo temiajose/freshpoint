@@ -2,18 +2,20 @@ import { useId, useState } from 'react'
 import { ImageUploadField } from '../../components/ImageUploadField'
 import {
   defaultSiteSettings, siteTones, useSiteSettings,
-  type SiteAppInterface, type SiteCategory, type SiteFeature,
+  type SiteAnnouncementSlide, type SiteAppInterface, type SiteCategory, type SiteFeature,
   type SiteInterface, type SiteLink, type SitePoint, type SiteSettings,
   type SiteStat, type SiteStep, type SiteTone,
 } from '../../lib/site-content'
 import type { OrderStatus } from '../../lib/types'
 
-type Tab = 'brand' | 'navigation' | 'hero' | 'stats' | 'categories' | 'sections' | 'footer' | 'interface' | 'app'
+type Tab = 'brand' | 'delivery' | 'navigation' | 'hero' | 'announcements' | 'stats' | 'categories' | 'sections' | 'footer' | 'interface' | 'app'
 
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: 'brand', label: 'Brand & contact' },
+  { id: 'delivery', label: 'Delivery' },
   { id: 'navigation', label: 'Navigation' },
   { id: 'hero', label: 'Hero' },
+  { id: 'announcements', label: 'Announcements' },
   { id: 'stats', label: 'Stats' },
   { id: 'categories', label: 'Categories' },
   { id: 'sections', label: 'Sections' },
@@ -209,13 +211,21 @@ export function AdminWebsitePage() {
     }))
   }
 
-  function removeItem(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints' | 'authPoints', index: number) {
+  function updateAnnouncementSlide(index: number, changes: Partial<SiteAnnouncementSlide>) {
+    patch((current) => ({
+      ...current,
+      announcements: { ...current.announcements, items: updateAt(current.announcements.items, index, changes) },
+    }))
+  }
+
+  function removeItem(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints' | 'authPoints' | 'announcements', index: number) {
     patch((current) => {
       if (section === 'navigation') return { ...current, navigation: current.navigation.filter((_, position) => position !== index) }
       if (section === 'stats') return { ...current, stats: { ...current.stats, items: current.stats.items.filter((_, position) => position !== index) } }
       if (section === 'categories') return { ...current, categories: { ...current.categories, items: current.categories.items.filter((_, position) => position !== index) } }
       if (section === 'reasons') return { ...current, reasons: { ...current.reasons, items: current.reasons.items.filter((_, position) => position !== index) } }
       if (section === 'steps') return { ...current, steps: { ...current.steps, items: current.steps.items.filter((_, position) => position !== index) } }
+      if (section === 'announcements') return { ...current, announcements: { ...current.announcements, items: current.announcements.items.filter((_, position) => position !== index) } }
       if (section === 'authPoints') {
         return {
           ...current,
@@ -232,7 +242,7 @@ export function AdminWebsitePage() {
     })
   }
 
-  function addItem(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints') {
+  function addItem(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints' | 'announcements') {
     patch((current) => {
       if (section === 'navigation') return { ...current, navigation: [...current.navigation, { label: 'New link', href: '/#home' }] }
       if (section === 'stats') return { ...current, stats: { ...current.stats, items: [...current.stats.items, { value: '1', label: 'New stat' }] } }
@@ -245,11 +255,14 @@ export function AdminWebsitePage() {
       if (section === 'steps') {
         return { ...current, steps: { ...current.steps, items: [...current.steps.items, { icon: 'clipboard', title: 'New step', text: '' }] } }
       }
+      if (section === 'announcements') {
+        return { ...current, announcements: { ...current.announcements, items: [...current.announcements.items, { image: '', caption: '' }] } }
+      }
       return { ...current, hero: { ...current.hero, points: [...current.hero.points, { text: 'New point', icon: 'badge' }] } }
     })
   }
 
-  function itemActions(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints' | 'authPoints', index: number) {
+  function itemActions(section: 'navigation' | 'stats' | 'categories' | 'reasons' | 'steps' | 'heroPoints' | 'authPoints' | 'announcements', index: number) {
     return (
       <div className="settings-item__actions">
         <button type="button" onClick={() => removeItem(section, index)} aria-label={`Remove item ${index + 1}`}>Remove</button>
@@ -297,6 +310,43 @@ export function AdminWebsitePage() {
       )
     }
 
+    if (tab === 'delivery') {
+      return (
+        <div className="admin-form settings-section">
+          <p className="settings-hint">These settings apply to both the website and the mobile app after the next refresh.</p>
+          <div className="field">
+            <label htmlFor="freeDeliveryThreshold">Free delivery threshold (SSP)</label>
+            <input
+              id="freeDeliveryThreshold"
+              type="number"
+              min="0"
+              step="500"
+              inputMode="numeric"
+              value={draft.delivery.freeDeliveryThreshold}
+              onChange={(event) => {
+                const value = Number(event.target.value)
+                patch((current) => ({
+                  ...current,
+                  delivery: {
+                    ...current.delivery,
+                    freeDeliveryThreshold:
+                      Number.isFinite(value) && value >= 0 ? Math.round(value) : 0,
+                  },
+                }))
+              }}
+            />
+            <small>Set to 0 to turn off the free-delivery offer and progress bar.</small>
+          </div>
+          <TextField
+            label="Delivery promise"
+            value={draft.delivery.deliveryPromise}
+            onChange={(value) => patch((current) => ({ ...current, delivery: { ...current.delivery, deliveryPromise: value } }))}
+            multiline
+          />
+        </div>
+      )
+    }
+
     if (tab === 'navigation') {
       return (
         <div className="admin-form settings-section">
@@ -339,6 +389,35 @@ export function AdminWebsitePage() {
             </div>
           ))}
           <button className="btn btn--outline btn--small" type="button" onClick={() => addItem('heroPoints')}>Add point</button>
+        </div>
+      )
+    }
+
+    if (tab === 'announcements') {
+      return (
+        <div className="admin-form settings-section">
+          <p className="settings-hint">These slides appear at the top of the Shop page. Each slide stays for 10 seconds. Use a wide banner photo for best results.</p>
+          {draft.announcements.items.map((slide, index) => (
+            <div className="settings-item" key={index}>
+              <div className="settings-item__head"><strong>Slide {index + 1}</strong>{itemActions('announcements', index)}</div>
+              <ImageUploadField
+                label={`Slide ${index + 1} photo`}
+                value={slide.image}
+                onChange={(key) => updateAnnouncementSlide(index, { image: key })}
+                folder="brand"
+                hint="Recommended: 1400 × 420 px (wide banner). Any photo works — it will be resized automatically."
+              />
+              <div className="admin-form__grid">
+                <TextField
+                  label="Caption (few words under the photo)"
+                  value={slide.caption}
+                  onChange={(value) => updateAnnouncementSlide(index, { caption: value })}
+                  placeholder="e.g. Fresh mangoes just arrived — order now"
+                />
+              </div>
+            </div>
+          ))}
+          <button className="btn btn--outline btn--small" type="button" onClick={() => addItem('announcements')}>Add slide</button>
         </div>
       )
     }

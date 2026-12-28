@@ -8,7 +8,7 @@ type ProductImageProps = {
   alt?: string
 }
 
-export function ProductImage({ image, className = '', alt = '' }: ProductImageProps) {
+export function ProductImage({ image, emoji, className = '', alt = '' }: ProductImageProps) {
   const [attempt, setAttempt] = useState(0)
   const full = imageUrl(image)
   const thumb = thumbnailUrl(image)
@@ -16,6 +16,7 @@ export function ProductImage({ image, className = '', alt = '' }: ProductImagePr
   const src = candidates[attempt]
 
   if (!src) {
+    if (emoji) return <span className={`product-image-fallback ${className}`.trim()} aria-hidden="true">{emoji}</span>
     return <span className={`product-image-placeholder ${className}`.trim()} aria-hidden="true" />
   }
   return (
