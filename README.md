@@ -1,6 +1,6 @@
 # FreshPoint — Your Everyday Fresh Market
 
-An installable PWA and marketing site for **OrganicPoint / FreshPoint**, an agricultural marketplace operating under OnePlan Enterprise. FreshPoint sells fresh produce directly to customers, with reliable sourcing and doorstep delivery across South Sudan.
+An installable PWA and marketing site for **FreshPoint**, an agricultural marketplace operating under OnePlan Enterprise. FreshPoint sells fresh produce directly to customers, with reliable sourcing and doorstep delivery across South Sudan.
 
 The app includes:
 

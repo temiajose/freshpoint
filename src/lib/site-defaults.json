@@ -9,9 +9,9 @@
   "brand": {
     "appName": "FreshPoint",
     "tagline": "Your Everyday Fresh Market",
-    "eyebrow": "OrganicPoint / FreshPoint · A OnePlan Enterprise brand",
+    "eyebrow": "FreshPoint · A OnePlan Enterprise brand",
     "footerAbout": "Connecting farmers, trusted suppliers and consumers through quality produce, reliable sourcing and doorstep delivery across South Sudan.",
-    "footerTagline": "OrganicPoint / FreshPoint — from farm to market.",
+    "footerTagline": "FreshPoint — from farm to market.",
     "copyright": "FreshPoint. A OnePlan Enterprise brand.",
     "heroPhotoKey": "hero-market.jpg",
     "heroPhotoAlt": "Fresh produce at a market",
@@ -51,7 +51,7 @@
     }
   ],
   "hero": {
-    "eyebrow": "OrganicPoint / FreshPoint · A OnePlan Enterprise brand",
+    "eyebrow": "FreshPoint · A OnePlan Enterprise brand",
     "title": "Fresh from the farm.",
     "highlight": "Straight to your door.",
     "lead": "Your trusted marketplace for fresh vegetables, fruits, grains and everyday food essentials. Shop quality produce at competitive prices with convenient delivery across South Sudan.",
@@ -187,7 +187,7 @@
     "ctaTitle": "Ready to shop fresh?",
     "ctaBody": "Create your account to order fresh produce.",
     "ctaLabel": "Join FreshPoint",
-    "bottomLine": "OrganicPoint / FreshPoint — from farm to market.",
+    "bottomLine": "FreshPoint — from farm to market.",
     "createAccountLabel": "Create account",
     "loginLabel": "Log in"
   },
@@ -207,7 +207,7 @@
           "text": "Easy ordering and doorstep delivery"
         }
       ],
-      "brandLine": "A OnePlan Enterprise brand · OrganicPoint / FreshPoint",
+      "brandLine": "A OnePlan Enterprise brand · FreshPoint",
       "backHome": "Back to FreshPoint home"
     },
     "common": {
