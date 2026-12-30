@@ -94,11 +94,11 @@
   .auth-layout { display: grid; grid-template-columns: 0.9fr 1.1fr; min-height: 100dvh; }
   .auth-panel { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 32px; padding: 52px clamp(28px, 5vw, 70px); background: radial-gradient(circle at 10% 90%, rgba(34, 197, 94, 0.25), transparent 42%), linear-gradient(150deg, var(--green-950), var(--green-800)); color: var(--white); }
   .auth-panel__content h2 { max-width: 430px; margin-bottom: 16px; font-size: clamp(1.8rem, 2.6vw, 2.5rem); line-height: 1.16; letter-spacing: -0.035em; }
-  .auth-panel__content > p:not(.eyebrow) { max-width: 430px; color: #c8e7d1; line-height: 1.7; }
+  .auth-panel__content > p:not(.eyebrow) { max-width: 430px; color: #c8f0d4; line-height: 1.7; }
   .auth-panel__content ul { display: grid; gap: 14px; margin: 28px 0 0; padding: 0; list-style: none; }
-  .auth-panel__content li { display: flex; align-items: center; gap: 11px; color: #e5f6e9; font-size: 0.9rem; }
+  .auth-panel__content li { display: flex; align-items: center; gap: 11px; color: #e8faec; font-size: 0.9rem; }
   .auth-panel__content li svg { color: #86efac; }
-  .auth-panel__brand { position: absolute; bottom: 32px; left: clamp(28px, 5vw, 70px); right: clamp(28px, 5vw, 70px); margin: 0; color: #a7cfb2; font-size: 0.75rem; }
+  .auth-panel__brand { position: absolute; bottom: 32px; left: clamp(28px, 5vw, 70px); right: clamp(28px, 5vw, 70px); margin: 0; color: #b0ddbe; font-size: 0.75rem; }
   .auth-main { display: grid; place-items: center; padding: 48px 24px; }
   .auth-card { width: min(470px, 100%); }
   .auth-card__mobile-logo { display: none; }
@@ -139,14 +139,14 @@
 }
 
 @media (min-width: 900px) {
-  .app-sidebar, .admin-sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; display: flex; flex-direction: column; width: 230px; padding: 24px 16px; background: var(--green-950); color: #d8efdf; }
+  .app-sidebar, .admin-sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; display: flex; flex-direction: column; width: 230px; padding: 24px 16px; background: var(--green-950); color: #d6f5e0; }
   .app-sidebar__nav, .admin-sidebar__nav { display: grid; gap: 6px; }
-  .app-nav-link, .admin-nav-link { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 10px 12px; border-radius: 12px; color: #bcd9c5; font-size: 0.86rem; font-weight: 600; }
+  .app-nav-link, .admin-nav-link { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 10px 12px; border-radius: 12px; color: #b8e6c8; font-size: 0.86rem; font-weight: 600; }
   .app-nav-link .app-tab__icon { width: 20px; height: 20px; }
   .app-nav-link:hover, .admin-nav-link:hover { background: rgba(255, 255, 255, 0.08); color: var(--white); }
   .app-nav-link--active, .admin-nav-link--active { background: rgba(255, 255, 255, 0.14); color: var(--white); }
   .app-nav-link em, .admin-nav-link em { min-width: 20px; height: 20px; margin-left: auto; border-radius: 999px; background: var(--green-600); color: var(--white); font-size: 0.68rem; font-style: normal; line-height: 20px; text-align: center; }
-  .app-sidebar__signout, .admin-sidebar__bottom button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; color: #bcd9c5; font-size: 0.86rem; font-weight: 600; text-align: left; cursor: pointer; }
+  .app-sidebar__signout, .admin-sidebar__bottom button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-top: auto; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; color: #b8e6c8; font-size: 0.86rem; font-weight: 600; text-align: left; cursor: pointer; }
   .admin-sidebar__bottom { display: grid; gap: 4px; margin-top: auto; }
   .admin-sidebar__bottom button { margin-top: 0; }
   .app-body, .admin-body { margin-left: 230px; padding-bottom: 0; }
